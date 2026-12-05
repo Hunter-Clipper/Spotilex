@@ -51,10 +51,10 @@ describe('realMedia (needs ffmpeg)', () => {
       const m = await parseFile(mp3);
       expect(m.common.title).toBe('Hello');
       expect(m.common.artist).toBe('Band A, Band B');
-      expect(m.common.albumartist).toBe('Band A');
+      expect(m.common.albumArtist).toBe('Band A');
       expect(m.common.album).toBe('LP');
-      expect(m.common.track.no).toBe(4);
-      expect(m.common.isrc).toEqual(['USABC1234567']);
+      expect(m.common.trackNumber).toBe(4);
+      expect(m.common.isrcs).toEqual(['USABC1234567']);
       expect((await realMedia.check(mp3, track, 5, true)).ok).toBe(true);
     })();
   });
