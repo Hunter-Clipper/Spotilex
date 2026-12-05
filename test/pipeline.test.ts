@@ -6,7 +6,7 @@ import { Store } from '../src/db.js';
 import { DownloaderError, type DownloaderLike, type JobStatus } from '../src/downloader.js';
 import { createLogger } from '../src/logger.js';
 import type { MediaLike } from '../src/media.js';
-import { Pipeline, type PipelineOptions, type PlexLike } from '../src/pipeline.js';
+import { Pipeline, reasonKey, type PipelineOptions, type PlexLike } from '../src/pipeline.js';
 import type { LibrarySnapshot, PlexTrack, TrackRec } from '../src/types.js';
 
 const log = createLogger('error');
@@ -283,5 +283,30 @@ describe('Pipeline', () => {
     const s = await make(ac.signal).run(store.eligibleMissing(0));
     expect(s.stopped).toBe(2);
     expect(dl.created).toHaveLength(0);
+  });
+});
+
+describe('reasonKey / track-specific failures', () => {
+  const noise = "No tracks were downloaded. Files in job dir: none [spotdl output: /usr/local/lib/python3.14/site-packages/anyio/from_thread.py:118: SyntaxWarning: 'return' in a 'finally' block | return result | Processing query: https://open.spotify.com/track/x | LookupError: No results found for song: Foo - Bar]";
+
+  it('buckets "not found" errors regardless of the song name', () => {
+    expect(reasonKey(`downloader failed: ${noise}`)).toBe('Not found on YouTube Music');
+    expect(reasonKey(noise.replace('Foo - Bar', 'Other'))).toBe('Not found on YouTube Music');
+  });
+
+  it('surfaces the real exception instead of the leading warning', () => {
+    const k = reasonKey("downloader failed: No tracks were downloaded. Files in job dir: none [spotdl output: x.py:1: SyntaxWarning: y | KeyError: 'uri']");
+    expect(k).toContain("KeyError: 'uri'");
+    expect(k).not.toContain('SyntaxWarning');
+  });
+
+  it('does not trip the breaker on tracks that are simply not found', async () => {
+    const ids = Array.from({ length: 12 }, (_, i) => `t${i}`);
+    seed(ids);
+    dl.jobResult = () => ({ status: 'failed', error: noise });
+    const s = await make().run(store.eligibleMissing(0));
+    expect(s.breaker).toBeUndefined();
+    expect(s.stopped).toBe(0);
+    expect(s.reasons['Not found on YouTube Music']).toBe(12);
   });
 });

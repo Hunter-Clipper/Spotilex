@@ -61,9 +61,26 @@ export const emptySummary = (dryRun = false): DownloadSummary => ({
 
 /** The downloader accepted the job but could not produce a file (e.g. spotdl crashed). */
 class JobFailed extends Error {}
-/** Collapse a failure message into a stable key so identical errors can be counted together. */
+/** The track itself could not be found: says nothing about whether the downloader is healthy. */
+const NOT_FOUND = /LookupError: No results found|returned no usable results/i;
+export const isTrackSpecific = (message: string): boolean => NOT_FOUND.test(message);
+
+/**
+ * Collapse a failure message into a stable key so identical errors can be counted together.
+ * Downloader errors carry spotdl's raw output after "[spotdl output: ...]", where the useful part is
+ * the last "SomethingError: ..." line, not the first characters (usually a harmless warning).
+ */
 export function reasonKey(message: string): string {
-  return message.replace(/^downloader failed: /, '').replace(/https?:\/\/\S+/g, '<url>').replace(/\s+/g, ' ').trim().slice(0, 120);
+  if (NOT_FOUND.test(message)) return 'Not found on YouTube Music';
+  const text = message.replace(/^downloader failed: /, '').replace(/https?:\/\/\S+/g, '<url>').replace(/\s+/g, ' ').trim();
+  const at = text.indexOf(' [spotdl output:');
+  const head = at >= 0 ? text.slice(0, at) : text;
+  if (at >= 0) {
+    const errs = [...text.slice(at).matchAll(/\b[A-Za-z]+(?:Error|Exception): [^|\]]+/g)];
+    const last = errs.at(-1);
+    if (last) return `${head.replace(/\s*Files in job dir:.*$/, '')} (${last[0].trim()})`.slice(0, 160);
+  }
+  return head.slice(0, 120);
 }
 
 /** Retry later without burning an attempt (downloader busy/unreachable, Plex slow to index). */
@@ -185,6 +202,8 @@ export class Pipeline {
   /** Count a downloader job failure; true once the streak says the downloader itself is broken. */
   private noteJobFailure(reason: string): boolean {
     if (this.tripped) return true;
+    // A track that simply isn't on YouTube Music says nothing about the downloader's health.
+    if (isTrackSpecific(reason)) return false;
     if (++this.jobFailStreak < this.o.breakerThreshold) return false;
     this.tripped = `downloader failed ${this.jobFailStreak} jobs in a row (latest: ${reasonKey(reason)}); stopping so tracks don't burn retries`;
     this.log.error('Downloader looks broken, stopping this run', { streak: this.jobFailStreak, reason: reasonKey(reason) });
