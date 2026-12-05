@@ -76,6 +76,7 @@ The container runs as `99:100` (Unraid `nobody:users`); `/config` must be writab
 Commands: `daemon` (container default), `run` (one full pass), `sync`, `status`,
 `missing`, `review`, `failed`, `retry [trackId]`, `playlists`, `auth`. Run any of them by appending the
 command to the `docker run` line.
+In a running container, use `docker exec <container> spotilex <command>`, e.g. `spotilex retry`.
 
 Unraid: a template is in [`unraid/spotilex.xml`](unraid/spotilex.xml). The
 container needs `/config` (appdata) and `/music` (the same share Plex reads) mounted

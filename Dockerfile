@@ -18,6 +18,8 @@ WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY package.json ./
+# `spotilex` on PATH, so `docker exec <container> spotilex retry` works.
+RUN printf '#!/bin/sh\nexec node /app/dist/cli.js "$@"\n' > /usr/local/bin/spotilex && chmod 755 /usr/local/bin/spotilex
 # Unraid's nobody:users. /config must be writable by this user.
 RUN mkdir -p /config && chown 99:100 /config
 USER 99:100
