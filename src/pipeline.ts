@@ -25,6 +25,8 @@ export interface PipelineOptions {
   bitrate: string;
   toleranceSec: number;
   maxAttempts: number;
+  /** Attempts for a track the downloader says it can't find; retrying those rarely helps. */
+  notFoundMaxAttempts: number;
   cooldownDays: number;
   concurrency: number;
   ratePerMin: number;
@@ -242,7 +244,8 @@ export class Pipeline {
     if (cur.jobId) await this.downloader.deleteJob(cur.jobId).catch(() => undefined);
     if (cur.stagedPath) await rm(cur.stagedPath, { force: true });
     const attempts = cur.attempts + 1;
-    const parked = attempts >= this.o.maxAttempts || cur.status === 'imported';
+    const limit = isTrackSpecific(reason) ? Math.min(this.o.maxAttempts, this.o.notFoundMaxAttempts) : this.o.maxAttempts;
+    const parked = attempts >= limit || cur.status === 'imported';
     const now = Date.now();
     const retryAt = new Date(now + (parked ? this.o.cooldownDays * 86_400_000 : 5 * 60_000 * 2 ** (attempts - 1))).toISOString();
     this.store.patch(t.id, {
@@ -254,7 +257,7 @@ export class Pipeline {
       nextAttemptAt: retryAt,
     });
     this.log.warn(parked ? 'Failed (parked)' : 'Attempt failed, will retry', {
-      ...where, attempt: attempts, of: this.o.maxAttempts, retryAt, reason,
+      ...where, attempt: attempts, of: limit, retryAt, reason,
     });
     return parked ? 'failed' : 'deferred';
   }
@@ -419,6 +422,7 @@ export function optionsFromConfig(cfg: Config): PipelineOptions {
     bitrate: cfg.DOWNLOAD_BITRATE,
     toleranceSec: cfg.DURATION_TOLERANCE_SEC,
     maxAttempts: cfg.RETRY_MAX_ATTEMPTS,
+    notFoundMaxAttempts: cfg.NOT_FOUND_MAX_ATTEMPTS,
     cooldownDays: cfg.RETRY_COOLDOWN_DAYS,
     concurrency: cfg.DOWNLOAD_CONCURRENCY,
     ratePerMin: cfg.DOWNLOAD_RATE_PER_MIN,

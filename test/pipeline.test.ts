@@ -56,7 +56,7 @@ const plex: PlexLike = {
 };
 
 const opts = (): PipelineOptions => ({
-  format: 'mp3', bitrate: '320k', toleranceSec: 5, maxAttempts: 3, cooldownDays: 7, concurrency: 2,
+  format: 'mp3', bitrate: '320k', toleranceSec: 5, maxAttempts: 3, notFoundMaxAttempts: 2, cooldownDays: 7, concurrency: 2,
   ratePerMin: 1000, minConfidence: 0.85, musicDir: join(dir, 'music'), stagingDir: join(dir, 'staging'),
   pollMs: 1, jobTimeoutMs: 2000, busyBackoffMs: 1, plexWaitMs: 20, plexPollMs: 5, maxVerifyTries: 2, breakerThreshold: 5,
 });
@@ -308,5 +308,19 @@ describe('reasonKey / track-specific failures', () => {
     expect(s.breaker).toBeUndefined();
     expect(s.stopped).toBe(0);
     expect(s.reasons['Not found on YouTube Music']).toBe(12);
+  });
+});
+
+describe('not-found tracks park sooner', () => {
+  it('parks after notFoundMaxAttempts, while other failures still get maxAttempts', async () => {
+    seed(['nf', 'other']);
+    dl.jobResult = (id) => ({
+      status: 'failed',
+      error: id === 'nf' ? 'LookupError: No results found for song: X' : 'some other spotdl error',
+    });
+    for (let i = 0; i < 2; i++) await make().run(store.eligibleMissing(0, '9999-01-01'));
+    expect(store.getTrack('nf')!.status).toBe('failed');
+    expect(store.getTrack('nf')!.attempts).toBe(2);
+    expect(store.getTrack('other')!.status).toBe('missing');
   });
 });

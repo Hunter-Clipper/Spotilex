@@ -37,6 +37,7 @@ const schema = z.object({
   DOWNLOAD_FORMAT: z.enum(['mp3', 'flac', 'wav', 'ogg']).default('mp3'),
   DOWNLOAD_BITRATE: z.enum(['128k', '192k', '256k', '320k']).default('320k'),
   RETRY_MAX_ATTEMPTS: z.coerce.number().int().min(1).default(3),
+  NOT_FOUND_MAX_ATTEMPTS: z.coerce.number().int().min(1).default(2),
   RETRY_COOLDOWN_DAYS: z.coerce.number().min(0).default(7),
   MATCH_STRICT_ALBUM: bool(false),
   MATCH_MIN_CONFIDENCE: z.coerce.number().min(0.5).max(1).default(0.85),
