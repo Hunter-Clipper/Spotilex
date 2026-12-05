@@ -58,7 +58,7 @@ const plex: PlexLike = {
 const opts = (): PipelineOptions => ({
   format: 'mp3', bitrate: '320k', toleranceSec: 5, maxAttempts: 3, cooldownDays: 7, concurrency: 2,
   ratePerMin: 1000, minConfidence: 0.85, musicDir: join(dir, 'music'), stagingDir: join(dir, 'staging'),
-  pollMs: 1, jobTimeoutMs: 2000, busyBackoffMs: 1, plexWaitMs: 20, plexPollMs: 5, maxVerifyTries: 2,
+  pollMs: 1, jobTimeoutMs: 2000, busyBackoffMs: 1, plexWaitMs: 20, plexPollMs: 5, maxVerifyTries: 2, breakerThreshold: 5,
 });
 const make = (signal?: AbortSignal) => new Pipeline(opts(), store, log, dl, plex, media, signal);
 
@@ -251,6 +251,29 @@ describe('Pipeline', () => {
     const second = await make().run(store.resumable());
     expect(second.failed).toBe(1);
     expect(store.getTrack('a')!.status).toBe('failed');
+  });
+
+  it('stops the run and spares attempts when the downloader fails every job', async () => {
+    const ids = Array.from({ length: 12 }, (_, i) => `t${i}`);
+    seed(ids);
+    dl.jobResult = () => ({ status: 'failed', error: "spotdl exited with an error: TypeError: 'NoneType' object is not subscriptable" });
+    const s = await make().run(store.eligibleMissing(0));
+    expect(s.breaker).toContain('in a row');
+    expect(s.completed).toBe(0);
+    expect(s.stopped).toBeGreaterThan(0);
+    expect(Object.values(s.reasons).reduce((a, b) => a + b, 0)).toBeGreaterThanOrEqual(5);
+    // Only the failures before the breaker tripped count against a track.
+    const burned = ids.filter((id) => store.getTrack(id)!.attempts > 0).length;
+    expect(burned).toBeLessThan(5);
+    expect(ids.every((id) => store.getTrack(id)!.status === 'missing')).toBe(true);
+  });
+
+  it('does not trip the breaker when downloads succeed in between', async () => {
+    const ids = Array.from({ length: 8 }, (_, i) => `t${i}`);
+    seed(ids);
+    dl.jobResult = (id) => (Number(id.slice(1)) % 2 ? { status: 'failed', error: 'nope' } : { status: 'done', filename: 'x.mp3' });
+    const s = await make().run(store.eligibleMissing(0));
+    expect(s.breaker).toBeUndefined();
   });
 
   it('stops promptly when aborted', async () => {

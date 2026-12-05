@@ -13,7 +13,7 @@ const program = new Command('spotilex').description(
 
 async function withApp<T>(fn: (a: { cfg: ReturnType<typeof loadConfig>; store: Store; log: ReturnType<typeof createLogger> }) => Promise<T> | T): Promise<T> {
   const cfg = loadConfig();
-  const log = createLogger(cfg.LOG_LEVEL);
+  const log = createLogger(cfg.LOG_LEVEL, cfg.LOG_FORMAT);
   for (const w of configWarnings()) log.warn(w);
   const store = new Store(cfg.CONFIG_DIR);
   try {

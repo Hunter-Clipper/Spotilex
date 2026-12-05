@@ -19,6 +19,11 @@ export function summarize(r: CycleResult, counts: Record<string, number>): strin
   ];
   if (d.dryRun) lines.push(`Downloads (dry run): ${d.candidates} would be processed`);
   else if (d.candidates > 0) lines.push(`Downloads: ${d.completed} complete, ${d.failed} failed, ${d.deferred} deferred`);
+  if (d.stopped > 0) lines[lines.length - 1] += `, ${d.stopped} not attempted`;
+  if (d.candidates > 0 && !d.dryRun && d.completed === 0) lines.push('Nothing completed this run.');
+  const top = Object.entries(d.reasons).sort((a, b) => b[1] - a[1]).slice(0, 3);
+  if (top.length > 0) lines.push(`Top problems: ${top.map(([r, n]) => `${r} (${n})`).join('; ')}`);
+  if (d.breaker) lines.push(`Run cut short: ${d.breaker}`);
   if (d.fatal) lines.push(`Stopped early: ${d.fatal}`);
   const pl = r.playlists;
   if (pl) {
@@ -45,13 +50,21 @@ export async function runPlaylistSync(cfg: Config, store: Store, log: Logger): P
 
 /** One full pass: sync Spotify, check Plex, then download/import/verify what is missing. */
 export async function runCycle(cfg: Config, store: Store, log: Logger, signal?: AbortSignal): Promise<CycleResult> {
-  const sync = await runSync(cfg, store, log);
-  const downloads = await runDownloads(cfg, store, log, signal);
-  const playlists = await runPlaylistSync(cfg, store, log);
+  const began = Date.now();
+  const timed = async <T>(fn: () => Promise<T>): Promise<[T, number]> => {
+    const t0 = Date.now();
+    return [await fn(), Date.now() - t0];
+  };
+  log.info('Cycle started', { version: VERSION });
+  const [sync, syncMs] = await timed(() => runSync(cfg, store, log));
+  const [downloads, downloadMs] = await timed(() => runDownloads(cfg, store, log, signal));
+  const [playlists, playlistMs] = await timed(() => runPlaylistSync(cfg, store, log));
+  log.info('Cycle finished', { ms: Date.now() - began, syncMs, downloadMs, playlistMs, ...store.counts() });
   const result: CycleResult = { sync, downloads, ...(playlists ? { playlists } : {}) };
   const changed =
     downloads.completed + downloads.failed > 0 ||
     !!downloads.fatal ||
+    !!downloads.breaker ||
     (playlists ? playlists.created + playlists.updated + playlists.deleted + playlists.errors > 0 : false);
   if (cfg.NOTIFY_ON === 'always' || changed) {
     await notify(cfg.NOTIFY_URL, 'Spotilex run finished', summarize(result, store.counts()), log);

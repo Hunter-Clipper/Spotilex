@@ -22,13 +22,21 @@ export interface Logger {
   error(msg: string, meta?: Record<string, unknown>): void;
 }
 
-export function createLogger(level: LogLevel = 'info'): Logger {
+export type LogFormat = 'text' | 'json';
+
+/** `json` emits one JSON object per line (time, level, msg plus fields) for log aggregators. */
+export function createLogger(level: LogLevel = 'info', format: LogFormat = 'text'): Logger {
   const min = LEVELS[level];
   const emit = (lvl: LogLevel, msg: string, meta?: Record<string, unknown>) => {
     if (LEVELS[lvl] < min) return;
-    let line = `${new Date().toISOString()} ${lvl.toUpperCase().padEnd(5)} ${msg}`;
-    if (meta && Object.keys(meta).length > 0) {
-      line += ` ${JSON.stringify(meta, (_k, v) => (v instanceof Error ? v.message : v))}`;
+    const replacer = (_k: string, v: unknown) => (v instanceof Error ? v.message : v);
+    const time = new Date().toISOString();
+    let line: string;
+    if (format === 'json') {
+      line = JSON.stringify({ time, level: lvl, msg, ...meta }, replacer);
+    } else {
+      line = `${time} ${lvl.toUpperCase().padEnd(5)} ${msg}`;
+      if (meta && Object.keys(meta).length > 0) line += ` ${JSON.stringify(meta, replacer)}`;
     }
     const out = scrub(line);
     (lvl === 'error' || lvl === 'warn' ? console.error : console.log)(out);

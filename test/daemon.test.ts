@@ -68,3 +68,23 @@ describe('runPlaylistSync', () => {
     expect(writes).toEqual([]);
   });
 });
+
+describe('summarize', () => {
+  it('explains a run where nothing completed', async () => {
+    const { summarize } = await import('../src/daemon.js');
+    const text = summarize(
+      {
+        sync: { tracks: 10, collections: 1, mode: 'full', matched: 5, review: 0, missing: 5 } as never,
+        downloads: {
+          dryRun: false, candidates: 139, completed: 0, failed: 37, deferred: 102, stopped: 4,
+          breaker: 'downloader failed 5 jobs in a row', reasons: { a: 1, "spotdl NoneType": 71, b: 3 },
+        },
+      },
+      {},
+    );
+    expect(text).toContain('4 not attempted');
+    expect(text).toContain('Nothing completed this run.');
+    expect(text).toContain('Top problems: spotdl NoneType (71); b (3); a (1)');
+    expect(text).toContain('Run cut short: downloader failed 5 jobs in a row');
+  });
+});

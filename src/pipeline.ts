@@ -37,6 +37,8 @@ export interface PipelineOptions {
   plexWaitMs: number;
   plexPollMs: number;
   maxVerifyTries: number;
+  /** Stop the run after this many downloader job failures in a row with no success in between. */
+  breakerThreshold: number;
 }
 
 export interface DownloadSummary {
@@ -47,11 +49,22 @@ export interface DownloadSummary {
   deferred: number;
   stopped: number;
   fatal?: string;
+  /** Set when the run was cut short because the downloader kept failing every job. */
+  breaker?: string;
+  /** Why tracks failed or were deferred this run, as normalized reason -> count. */
+  reasons: Record<string, number>;
 }
 
 export const emptySummary = (dryRun = false): DownloadSummary => ({
-  dryRun, candidates: 0, completed: 0, failed: 0, deferred: 0, stopped: 0,
+  dryRun, candidates: 0, completed: 0, failed: 0, deferred: 0, stopped: 0, reasons: {},
 });
+
+/** The downloader accepted the job but could not produce a file (e.g. spotdl crashed). */
+class JobFailed extends Error {}
+/** Collapse a failure message into a stable key so identical errors can be counted together. */
+export function reasonKey(message: string): string {
+  return message.replace(/^downloader failed: /, '').replace(/https?:\/\/\S+/g, '<url>').replace(/\s+/g, ' ').trim().slice(0, 120);
+}
 
 /** Retry later without burning an attempt (downloader busy/unreachable, Plex slow to index). */
 class Transient extends Error {}
@@ -63,6 +76,9 @@ type Outcome = 'complete' | 'failed' | 'deferred' | 'stopped';
 export class Pipeline {
   private limiter: RateLimiter;
   private fatal?: Fatal;
+  private tripped?: string;
+  private jobFailStreak = 0;
+  private reasons: Record<string, number> = {};
 
   constructor(
     private o: PipelineOptions,
@@ -81,9 +97,12 @@ export class Pipeline {
     summary.candidates = tracks.length;
     await mkdir(this.o.stagingDir, { recursive: true, mode: 0o775 });
     const queue = [...tracks];
+    this.tripped = undefined;
+    this.jobFailStreak = 0;
+    this.reasons = {};
     const worker = async () => {
       for (;;) {
-        if (this.fatal || this.signal?.aborted) return;
+        if (this.fatal || this.tripped || this.signal?.aborted) return;
         const t = queue.shift();
         if (!t) return;
         const outcome = await this.advance(t);
@@ -96,6 +115,8 @@ export class Pipeline {
     await Promise.all(Array.from({ length: Math.min(this.o.concurrency, tracks.length) }, worker));
     summary.stopped += queue.length;
     if (this.fatal) summary.fatal = this.fatal.message;
+    if (this.tripped) summary.breaker = this.tripped;
+    summary.reasons = this.reasons;
     return summary;
   }
 
@@ -103,10 +124,17 @@ export class Pipeline {
     return `${t.artists[0] ?? '?'} - ${t.title}`;
   }
 
+  /** Fields shared by every per-track log line, so a line can be traced to the DB row and downloader job. */
+  private ctx(t: FullTrack): Record<string, unknown> {
+    const cur = this.store.getTrack(t.id) ?? t;
+    return { track: this.label(t), id: t.id, status: cur.status, ...(cur.jobId ? { job: cur.jobId } : {}) };
+  }
+
   /** Drive one track as far as it will go. Every step persists, so a restart resumes here. */
   private async advance(start: FullTrack): Promise<Outcome> {
     let t = start;
     let resubmits = 0;
+    const began = Date.now();
     try {
       for (;;) {
         if (this.signal?.aborted) return 'stopped';
@@ -127,7 +155,7 @@ export class Pipeline {
             t = await this.verifyInPlex(t);
             break;
           case 'complete':
-            this.log.info('Complete', { track: this.label(t) });
+            this.log.info('Complete', { track: this.label(t), id: t.id, ms: Date.now() - began });
             return 'complete';
           default:
             return 'failed';
@@ -139,6 +167,9 @@ export class Pipeline {
         this.log.error(err.message);
         return 'deferred';
       }
+      if (err instanceof JobFailed && this.noteJobFailure(err.message)) {
+        return this.deferBroken(t, err.message);
+      }
       if (err instanceof Transient || (err instanceof DownloaderError && err.transient)) {
         return this.defer(t, err.message);
       }
@@ -146,8 +177,35 @@ export class Pipeline {
     }
   }
 
+  private note(reason: string): void {
+    const key = reasonKey(reason);
+    this.reasons[key] = (this.reasons[key] ?? 0) + 1;
+  }
+
+  /** Count a downloader job failure; true once the streak says the downloader itself is broken. */
+  private noteJobFailure(reason: string): boolean {
+    if (this.tripped) return true;
+    if (++this.jobFailStreak < this.o.breakerThreshold) return false;
+    this.tripped = `downloader failed ${this.jobFailStreak} jobs in a row (latest: ${reasonKey(reason)}); stopping so tracks don't burn retries`;
+    this.log.error('Downloader looks broken, stopping this run', { streak: this.jobFailStreak, reason: reasonKey(reason) });
+    return true;
+  }
+
+  /** Back off a track without counting an attempt: the downloader is at fault, not the track. */
+  private async deferBroken(t: FullTrack, reason: string): Promise<Outcome> {
+    this.note(reason);
+    const where = this.ctx(t);
+    const cur = this.store.getTrack(t.id) ?? t;
+    if (cur.jobId) await this.downloader.deleteJob(cur.jobId).catch(() => undefined);
+    const retryAt = new Date(Date.now() + 30 * 60_000).toISOString();
+    this.store.patch(t.id, { status: 'missing', jobId: null, lastError: reason, nextAttemptAt: retryAt });
+    this.log.warn('Deferred (downloader broken)', { ...where, retryAt, reason });
+    return 'deferred';
+  }
+
   private defer(t: FullTrack, reason: string): Outcome {
-    this.log.warn('Deferred', { track: this.label(t), reason });
+    this.note(reason);
+    this.log.warn('Deferred', { ...this.ctx(t), reason });
     const cur = this.store.getTrack(t.id) ?? t;
     // Nothing started yet: wait before trying again. Otherwise stay where we are and resume next run.
     if (cur.status === 'missing') {
@@ -159,24 +217,25 @@ export class Pipeline {
   }
 
   private async fail(t: FullTrack, reason: string): Promise<Outcome> {
+    this.note(reason);
+    const where = this.ctx(t); // before the patch below clears the job and status
     const cur = this.store.getTrack(t.id) ?? t;
     if (cur.jobId) await this.downloader.deleteJob(cur.jobId).catch(() => undefined);
     if (cur.stagedPath) await rm(cur.stagedPath, { force: true });
     const attempts = cur.attempts + 1;
     const parked = attempts >= this.o.maxAttempts || cur.status === 'imported';
     const now = Date.now();
+    const retryAt = new Date(now + (parked ? this.o.cooldownDays * 86_400_000 : 5 * 60_000 * 2 ** (attempts - 1))).toISOString();
     this.store.patch(t.id, {
       status: parked ? 'failed' : 'missing',
       attempts,
       jobId: null,
       stagedPath: null,
       lastError: reason,
-      nextAttemptAt: new Date(
-        now + (parked ? this.o.cooldownDays * 86_400_000 : 5 * 60_000 * 2 ** (attempts - 1)),
-      ).toISOString(),
+      nextAttemptAt: retryAt,
     });
     this.log.warn(parked ? 'Failed (parked)' : 'Attempt failed, will retry', {
-      track: this.label(t), attempt: attempts, of: this.o.maxAttempts, reason,
+      ...where, attempt: attempts, of: this.o.maxAttempts, retryAt, reason,
     });
     return parked ? 'failed' : 'deferred';
   }
@@ -193,7 +252,7 @@ export class Pipeline {
       try {
         const job = await this.downloader.createJob(t.id, this.o.format, this.o.bitrate);
         this.store.patch(t.id, { status: 'downloading', jobId: job.job_id, lastError: null });
-        this.log.info('Download started', { track: this.label(t), job: job.job_id });
+        this.log.info('Download started', { track: this.label(t), id: t.id, job: job.job_id });
         return this.fresh(t.id);
       } catch (err) {
         if (err instanceof DownloaderError && err.kind === 'auth') throw new Fatal(err.message);
@@ -234,10 +293,11 @@ export class Pipeline {
         const dest = join(this.o.stagingDir, `${t.id}${ext}`);
         await this.downloader.fetchFile(jobId, dest);
         await this.downloader.deleteJob(jobId).catch(() => undefined);
+        this.jobFailStreak = 0;
         this.store.patch(t.id, { status: 'downloaded', stagedPath: dest, jobId: null });
         return this.fresh(t.id);
       }
-      if (job.status === 'failed') throw new Error(`downloader failed: ${job.error ?? 'unknown error'}`);
+      if (job.status === 'failed') throw new JobFailed(`downloader failed: ${job.error ?? 'unknown error'}`);
       if (Date.now() > deadline) throw new Error('timed out waiting for the downloader');
       if (this.signal?.aborted) return t;
       await sleep(this.o.pollMs, this.signal);
@@ -352,6 +412,7 @@ export function optionsFromConfig(cfg: Config): PipelineOptions {
     plexWaitMs: 90_000,
     plexPollMs: 6000,
     maxVerifyTries: 3,
+    breakerThreshold: 5,
   };
 }
 
