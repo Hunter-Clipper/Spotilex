@@ -276,6 +276,25 @@ describe('Pipeline', () => {
     expect(s.breaker).toBeUndefined();
   });
 
+  it('tolerates scattered yt-dlp video failures and "track no longer exists" without tripping', async () => {
+    const ids = Array.from({ length: 12 }, (_, i) => `t${i}`);
+    seed(ids);
+    const ytdlp = 'No tracks were downloaded. [spotdl output: AudioProviderError: YT-DLP download error - | https://music.youtube.com/watch?v=x]';
+    const gone = 'spotdl exited with an error: <url> [spotdl output: SongError: Track no longer exists: x]';
+    dl.jobResult = (id) => ({ status: 'failed', error: Number(id.slice(1)) % 4 === 3 ? gone : ytdlp });
+    const s = await make().run(store.eligibleMissing(0));
+    expect(s.breaker).toBeUndefined();
+    expect(s.stopped).toBe(0);
+  });
+
+  it('still trips when yt-dlp fails every job', async () => {
+    const ids = Array.from({ length: 30 }, (_, i) => `t${i}`);
+    seed(ids);
+    dl.jobResult = () => ({ status: 'failed', error: 'x [spotdl output: AudioProviderError: YT-DLP download error - | u]' });
+    const s = await make().run(store.eligibleMissing(0));
+    expect(s.breaker).toContain('in a row');
+  });
+
   it('stops promptly when aborted', async () => {
     seed(['a', 'b']);
     const ac = new AbortController();

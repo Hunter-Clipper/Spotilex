@@ -64,7 +64,12 @@ export const emptySummary = (dryRun = false): DownloadSummary => ({
 /** The downloader accepted the job but could not produce a file (e.g. spotdl crashed). */
 class JobFailed extends Error {}
 /** The track itself could not be found: says nothing about whether the downloader is healthy. */
-const NOT_FOUND = /LookupError: No results found|returned no usable results/i;
+const NOT_FOUND = /LookupError: No results found|returned no usable results|SongError: Track no longer exists/i;
+/**
+ * yt-dlp could not fetch the matched video. Usually that one video (unavailable, age-gated, blocked), and spotdl
+ * picks the same one every time, but a run of them can also mean yt-dlp itself is broken or YouTube is blocking us.
+ */
+const YTDLP_FAILED = /AudioProviderError: YT-DLP download error/i;
 export const isTrackSpecific = (message: string): boolean => NOT_FOUND.test(message);
 
 /**
@@ -97,6 +102,7 @@ export class Pipeline {
   private fatal?: Fatal;
   private tripped?: string;
   private jobFailStreak = 0;
+  private ytdlpFailStreak = 0;
   private reasons: Record<string, number> = {};
 
   constructor(
@@ -118,6 +124,7 @@ export class Pipeline {
     const queue = [...tracks];
     this.tripped = undefined;
     this.jobFailStreak = 0;
+    this.ytdlpFailStreak = 0;
     this.reasons = {};
     const worker = async () => {
       for (;;) {
@@ -206,7 +213,11 @@ export class Pipeline {
     if (this.tripped) return true;
     // A track that simply isn't on YouTube Music says nothing about the downloader's health.
     if (isTrackSpecific(reason)) return false;
-    if (++this.jobFailStreak < this.o.breakerThreshold) return false;
+    // Per-video yt-dlp failures are common, so they get a looser, separate limit before we call the downloader broken.
+    if (YTDLP_FAILED.test(reason)) {
+      if (++this.ytdlpFailStreak < this.o.breakerThreshold * 3) return false;
+      this.jobFailStreak = this.ytdlpFailStreak;
+    } else if (++this.jobFailStreak < this.o.breakerThreshold) return false;
     this.tripped = `downloader failed ${this.jobFailStreak} jobs in a row (latest: ${reasonKey(reason)}); stopping so tracks don't burn retries`;
     this.log.error('Downloader looks broken, stopping this run', { streak: this.jobFailStreak, reason: reasonKey(reason) });
     return true;
@@ -316,6 +327,7 @@ export class Pipeline {
         await this.downloader.fetchFile(jobId, dest);
         await this.downloader.deleteJob(jobId).catch(() => undefined);
         this.jobFailStreak = 0;
+        this.ytdlpFailStreak = 0;
         this.store.patch(t.id, { status: 'downloaded', stagedPath: dest, jobId: null });
         return this.fresh(t.id);
       }
