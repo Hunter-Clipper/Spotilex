@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Hunter Clipper. Licensed under the MIT License; see the LICENSE file.
 /** Sleep that resolves early (without throwing) when the signal aborts. */
 export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve) => {

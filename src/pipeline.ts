@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Hunter Clipper. Licensed under the MIT License; see the LICENSE file.
 import { mkdir, rename, rm, stat } from 'node:fs/promises';
 import { dirname, join, relative, posix, resolve, sep } from 'node:path';
 import type { Config } from './config.js';

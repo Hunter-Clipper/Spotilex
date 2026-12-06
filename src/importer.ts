@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Hunter Clipper. Licensed under the MIT License; see the LICENSE file.
 import { copyFile, mkdir, rename, rm, stat } from 'node:fs/promises';
 import { dirname, extname, join, resolve, sep } from 'node:path';
 import { sanitizeSegment } from './util.js';

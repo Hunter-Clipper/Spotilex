@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Hunter Clipper. Licensed under the MIT License; see the LICENSE file.
 import type { Config } from './config.js';
 import { requireSettings } from './config.js';
 import type { Store } from './db.js';

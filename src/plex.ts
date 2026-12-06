@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Hunter Clipper. Licensed under the MIT License; see the LICENSE file.
 import type { Logger } from './logger.js';
 import { normalizeArtist, similarity } from './normalize.js';
 import type { PlexTrack } from './types.js';

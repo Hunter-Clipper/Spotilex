@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Hunter Clipper. Licensed under the MIT License; see the LICENSE file.
 import { stat } from 'node:fs/promises';
 import NodeID3 from 'node-id3';
 import { parseFile } from 'music-metadata';

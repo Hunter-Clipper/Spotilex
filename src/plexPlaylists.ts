@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Hunter Clipper. Licensed under the MIT License; see the LICENSE file.
 import type { Store } from './db.js';
 import type { Logger } from './logger.js';
 import type { PlexPlaylistApi } from './plex.js';

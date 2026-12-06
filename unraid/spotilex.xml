@@ -9,7 +9,7 @@
   <Support>https://github.com/Hunter-Clipper/Spotilex/issues</Support>
   <Project>https://github.com/Hunter-Clipper/Spotilex</Project>
   <TemplateURL>https://raw.githubusercontent.com/Hunter-Clipper/Spotilex/main/unraid/spotilex.xml</TemplateURL>
-  <Overview>Syncs your Spotify library to a local database, compares it with your Plex music library, and reports what is missing. Optionally downloads missing tracks through a spotify-downloader API, imports them into your music share and verifies them in Plex. Safe by default: AUTO_DOWNLOAD is off and DRY_RUN is on. First run `auth` once from a console to get a Spotify refresh token (see the project README).</Overview>
+  <Overview>Syncs your Spotify library to a local database, compares it with your Plex music library, and reports what is missing. Optionally downloads missing tracks through a spotify-downloader API, imports them into your music share and verifies them in Plex. Can also mirror your playlists into Plex and sync the discography of artists you follow. Safe by default: AUTO_DOWNLOAD is off and DRY_RUN is on. First run `auth` once from a console to get a Spotify refresh token (see the project README).</Overview>
   <Icon>https://raw.githubusercontent.com/Hunter-Clipper/Spotilex/main/assets/icon.png</Icon>
   <Category>MediaApp:Music Tools:</Category>
   <ExtraParams>--user 99:100</ExtraParams>

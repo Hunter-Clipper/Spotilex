@@ -8,7 +8,7 @@ Sync a Spotify library into SQLite, cross-reference it with a Plex music library
 | Stack | TypeScript / Node, single Docker image for Unraid |
 | Run mode | Daemon on a schedule (env-configurable interval) plus CLI in the same binary: `sync`, `status`, `missing`, `failed`, `retry`, `import` |
 | Storage | SQLite in `/config` |
-| Spotify scope | Own playlists, followed playlists, Liked Songs, saved albums |
+| Spotify scope | Own playlists, followed playlists, Liked Songs, saved albums, and (opt-in `SYNC_FOLLOWED_ARTISTS`) followed artists' discographies |
 | Matching | Plex API, normalized fuzzy match (artist and title), any release counts as "in Plex" (configurable: strict album match) |
 | Format | `DOWNLOAD_FORMAT` / `DOWNLOAD_BITRATE` env, default mp3 / 320k |
 | Verification | Cheap checks only, no ffprobe decode (see below) |
@@ -35,10 +35,12 @@ Sync a Spotify library into SQLite, cross-reference it with a Plex music library
 | `DOWNLOAD_RATE_PER_MIN` | `8` |
 | `DOWNLOAD_FORMAT` / `DOWNLOAD_BITRATE` | `mp3` / `320k` |
 | `RETRY_MAX_ATTEMPTS` | `3` |
+| `NOT_FOUND_MAX_ATTEMPTS` | `2` (tracks the downloader cannot find are parked sooner; never above `RETRY_MAX_ATTEMPTS`) |
 | `RETRY_COOLDOWN_DAYS` | `7` |
+| `SYNC_FOLLOWED_ARTISTS` | `false` (also sync followed artists' albums and singles) |
 | `MATCH_STRICT_ALBUM` | `false` |
 | `MATCH_MIN_CONFIDENCE` | `0.85` |
-| `DURATION_TOLERANCE_SEC` | `5` |
+| `DURATION_TOLERANCE_SEC` | `12` |
 | `SYNC_INTERVAL` | `6h` |
 | `NOTIFY_URL` | empty (disabled) |
 | `LOG_LEVEL` | `info` |
@@ -64,6 +66,8 @@ Sync a Spotify library into SQLite, cross-reference it with a Plex music library
 - Flat `{title}` template can collide within a multi-track job, hence one job per track.
 
 ## Milestones
+Milestones 1-6 are done (shipped as the 0.0.x alphas and 0.1.0). Download attempts search YouTube Music first and plain YouTube on retries; album contents are cached for 30 days.
+
 1. Scaffold (TS, SQLite schema/migrations, config validation, logger, Dockerfile, CLI skeleton)
 2. Spotify sync (auth, library pull, DB upsert) plus `status`
 3. Plex index and matcher plus `missing` and review queue (dry-run end to end: this is a useful MVP by itself)

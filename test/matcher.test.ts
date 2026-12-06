@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Hunter Clipper. Licensed under the MIT License; see the LICENSE file.
 import { describe, expect, it } from 'vitest';
 import { PlexIndex } from '../src/matcher.js';
 import type { PlexTrack, TrackRec } from '../src/types.js';

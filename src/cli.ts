@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// Copyright (c) 2026 Hunter Clipper. Licensed under the MIT License; see the LICENSE file.
 import { Command } from 'commander';
 import { runAuth } from './auth.js';
 import { runCycle, runDaemon, runPlaylistSync } from './daemon.js';

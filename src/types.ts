@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Hunter Clipper. Licensed under the MIT License; see the LICENSE file.
 export interface TrackRec {
   id: string; // Spotify track ID
   title: string;

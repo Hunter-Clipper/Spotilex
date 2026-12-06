@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Hunter Clipper. Licensed under the MIT License; see the LICENSE file.
 const BRACKET_NOISE =
   /[([][^)\]]*\b(remaster(?:ed)?|feat\.?|ft\.?|featuring|with|mono|stereo|deluxe|bonus track|\d{4} version|single version|radio edit)\b[^)\]]*[)\]]/gi;
 const DASH_NOISE = [

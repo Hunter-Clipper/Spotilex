@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Hunter Clipper. Licensed under the MIT License; see the LICENSE file.
 import { readFileSync } from 'node:fs';
 
 /** Version from package.json (one level above src/ or dist/). */

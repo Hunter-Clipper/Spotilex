@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Hunter Clipper. Licensed under the MIT License; see the LICENSE file.
 import { z } from 'zod';
 import { registerSecret } from './logger.js';
 import { similarity } from './normalize.js';
