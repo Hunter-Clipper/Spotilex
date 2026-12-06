@@ -283,7 +283,9 @@ export class Pipeline {
     await this.limiter.take(this.signal);
     for (let i = 0; ; i++) {
       try {
-        const job = await this.downloader.createJob(t.id, this.o.format, this.o.bitrate);
+        // First try YouTube Music (best tagged audio); after a failure, search plain YouTube, which has far more uploads.
+        const provider = (this.store.getTrack(t.id) ?? t).attempts > 0 ? 'youtube' : 'youtube-music';
+        const job = await this.downloader.createJob(t.id, this.o.format, this.o.bitrate, provider);
         this.store.patch(t.id, { status: 'downloading', jobId: job.job_id, lastError: null });
         this.log.info('Download started', { track: this.label(t), id: t.id, job: job.job_id });
         return this.fresh(t.id);

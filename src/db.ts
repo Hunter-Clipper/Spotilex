@@ -47,8 +47,11 @@ const MIGRATIONS: string[] = [
    );`,
 ];
 
-/** Statuses that a Plex re-check is allowed to overwrite. Later pipeline states are left alone. */
-const RECHECKABLE = ['discovered', 'matched', 'review', 'missing'];
+/**
+ * Statuses that a Plex re-check is allowed to overwrite. Later pipeline states are left alone.
+ * `failed` is included only so a track added to Plex by hand is noticed; see `applyMatches`.
+ */
+const RECHECKABLE = ['discovered', 'matched', 'review', 'missing', 'failed'];
 
 export interface TrackRow extends TrackRec {
   status: string;
@@ -178,9 +181,12 @@ export class Store {
   applyMatches(results: { id: string; status: MatchStatus; confidence: number; plexKey: string | null }[]): void {
     this.tx(() => {
       const up = this.db.prepare(
-        `UPDATE tracks SET status=?, match_confidence=?, plex_key=?, updated_at=datetime('now') WHERE id=?`,
+        // A parked (failed) track only changes when Plex now has it: review/missing must not un-park it.
+        `UPDATE tracks SET status=?, match_confidence=?, plex_key=?, last_error=CASE WHEN ?='matched' THEN NULL ELSE last_error END,
+           next_attempt_at=CASE WHEN ?='matched' THEN NULL ELSE next_attempt_at END, updated_at=datetime('now')
+         WHERE id=? AND (status<>'failed' OR ?='matched')`,
       );
-      for (const r of results) up.run(r.status, r.confidence, r.plexKey, r.id);
+      for (const r of results) up.run(r.status, r.confidence, r.plexKey, r.status, r.status, r.id, r.status);
     });
   }
 

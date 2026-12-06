@@ -3,6 +3,9 @@ const BRACKET_NOISE =
 const DASH_NOISE = [
   / - (?:\d{4} )?remaster(?:ed)?(?: \d{4})?.*$/i,
   / - (?:single|mono|stereo|album|radio) (?:version|edit)$/i,
+  / - (?:original|extended radio) mix$/i,
+  / - mixed$/i,
+  / - (?:[\w'.&]+ ){0,3}radio edit$/i,
   / - (?:feat\.?|ft\.?|featuring|with) .*$/i,
 ];
 

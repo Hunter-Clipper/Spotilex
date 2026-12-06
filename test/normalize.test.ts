@@ -9,6 +9,10 @@ describe('normalizeTitle', () => {
     ['Song - Single Version', 'song'],
     ['Beyoncé – Halo', 'beyonce halo'],
     ['Rock & Roll', 'rock and roll'],
+    ['We Were Young - Original Mix', 'we were young'],
+    ['The Chant (feat. Savage) - Mixed', 'the chant'],
+    ['My Radio - Phillerz Radio Edit', 'my radio'],
+    ['My Radio - Radio Edit', 'my radio'],
   ])('%s -> %s', (input, expected) => {
     expect(normalizeTitle(input)).toBe(expected);
   });

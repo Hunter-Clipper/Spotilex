@@ -16,11 +16,13 @@ const rec = (id: string): TrackRec => ({
 
 class FakeDownloader implements DownloaderLike {
   created: string[] = [];
+  providers: (string | undefined)[] = [];
   deleted: string[] = [];
   createErrors: DownloaderError[] = [];
   jobResult: (id: string) => Partial<JobStatus> = () => ({ status: 'done', filename: 'x.mp3' });
   lostJobs = new Set<string>();
-  async createJob(id: string): Promise<JobStatus> {
+  async createJob(id: string, _f?: string, _b?: string, provider?: string): Promise<JobStatus> {
+    this.providers.push(provider);
     const e = this.createErrors.shift();
     if (e) throw e;
     this.created.push(id);
@@ -100,6 +102,14 @@ describe('Pipeline', () => {
     expect(existsSync(join(dir, 'music/Band/Record/01 - Song a.mp3'))).toBe(true);
     expect(existsSync(join(dir, 'staging/a.mp3'))).toBe(false);
     expect(dl.deleted).toHaveLength(1);
+  });
+
+  it('searches YouTube Music first, then plain YouTube after a failed attempt', async () => {
+    seed(['a']);
+    dl.jobResult = () => ({ status: 'failed', error: 'LookupError: No results found for song: x' });
+    await make().run(store.eligibleMissing(0, '9999-01-01'));
+    await make().run(store.eligibleMissing(0, '9999-01-01'));
+    expect(dl.providers).toEqual(['youtube-music', 'youtube']);
   });
 
   it('retries with backoff, then parks the track after max attempts', async () => {

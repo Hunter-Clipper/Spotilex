@@ -12,6 +12,9 @@ export interface JobStatus {
   completed?: number;
 }
 
+/** Where spotdl searches for the audio. Plain YouTube finds uploads YouTube Music has no entry for. */
+export type AudioProvider = 'youtube-music' | 'youtube';
+
 export type DownloaderErrorKind = 'busy' | 'network' | 'notfound' | 'auth' | 'http';
 
 export class DownloaderError extends Error {
@@ -27,7 +30,7 @@ export class DownloaderError extends Error {
 const MAX_FILE_BYTES = 500 * 1024 * 1024;
 
 export interface DownloaderLike {
-  createJob(spotifyTrackId: string, format: string, bitrate: string): Promise<JobStatus>;
+  createJob(spotifyTrackId: string, format: string, bitrate: string, audioProvider?: AudioProvider): Promise<JobStatus>;
   getJob(jobId: string): Promise<JobStatus>;
   fetchFile(jobId: string, destPath: string): Promise<void>;
   deleteJob(jobId: string): Promise<void>;
@@ -64,12 +67,13 @@ export class DownloaderClient implements DownloaderLike {
     throw new DownloaderError(`Downloader HTTP ${res.status}: ${detail}`, 'http', res.status);
   }
 
-  async createJob(trackId: string, format: string, bitrate: string): Promise<JobStatus> {
+  async createJob(trackId: string, format: string, bitrate: string, audioProvider: AudioProvider = 'youtube-music'): Promise<JobStatus> {
     const res = await this.call('POST', '/jobs', {
       url: `https://open.spotify.com/track/${trackId}`,
       format,
       bitrate,
       structured: false,
+      audio_provider: audioProvider,
     });
     return (await res.json()) as JobStatus;
   }

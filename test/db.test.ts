@@ -63,3 +63,16 @@ describe('Store', () => {
     expect(store.collectionCount()).toBe(1);
   });
 });
+
+describe('re-checking parked tracks', () => {
+  it('un-parks a failed track only when Plex now has it', () => {
+    store.saveSnapshot(snap(['f']));
+    store.patch('f', { status: 'failed', attempts: 3, lastError: 'boom', nextAttemptAt: '9999-01-01T00:00:00.000Z' });
+    expect(store.tracksToMatch().map((t) => t.id)).toEqual(['f']);
+    store.applyMatches([{ id: 'f', status: 'missing', confidence: 0, plexKey: null }]);
+    expect(store.getTrack('f')!.status).toBe('failed');
+    store.applyMatches([{ id: 'f', status: 'matched', confidence: 0.95, plexKey: 'k' }]);
+    const t = store.getTrack('f')!;
+    expect([t.status, t.plexKey, t.lastError]).toEqual(['matched', 'k', null]);
+  });
+});
