@@ -199,3 +199,26 @@ describe('PlexClient.recentTracks and file paths', () => {
     expect(u.searchParams.get('X-Plex-Container-Size')).toBe('50');
   });
 });
+
+describe('listTracks paging', () => {
+  const make = (n: number) => Array.from({ length: n }, (_, i) => meta(`k${i}`, `T${i}`));
+  const serve = (all: unknown[], withTotal: boolean) =>
+    stub((u) => {
+      const start = Number(u.searchParams.get('X-Plex-Container-Start'));
+      const size = Number(u.searchParams.get('X-Plex-Container-Size'));
+      return { MediaContainer: { ...(withTotal ? { totalSize: all.length } : {}), Metadata: all.slice(start, start + size) } };
+    });
+
+  it.each([true, false])('returns every track in order (totalSize known: %s)', async (withTotal) => {
+    const all = make(2500);
+    serve(all, withTotal);
+    const out = await client().listTracks(lib);
+    expect(out.map((t) => t.key)).toEqual(all.map((m) => m.ratingKey));
+  });
+
+  it('makes one request for a small library', async () => {
+    serve(make(10), true);
+    await client().listTracks(lib);
+    expect(calls).toHaveLength(1);
+  });
+});

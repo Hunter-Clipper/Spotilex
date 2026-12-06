@@ -49,15 +49,15 @@ export class PlexIndex {
       if (opts.strictAlbum && similarity(album, e.album) < 0.8) continue;
       // A remix, live cut or bass-boosted edit is not the original song, and vice versa.
       if (versions !== e.versions) continue;
-      const titleSim = similarity(title, e.title);
-      // Same kind of version (e.g. two remixes): different remixers must not match each other.
-      if (versions && titleSim < VERSIONED_TITLE_SIM) continue;
       let artistSim = 0;
       for (const a of artists) for (const b of e.artists) artistSim = Math.max(artistSim, similarity(a, b));
       // Compilations are filed under "Various Artists": the album then stands in for the artist.
       if (artistSim < MIN_ARTIST_SIM && e.artists.includes('various artists') && similarity(album, e.album) >= 0.8) artistSim = 0.9;
       // The artist is essential: a same-titled song by someone else is a different song.
       if (artistSim < MIN_ARTIST_SIM) continue;
+      const titleSim = similarity(title, e.title);
+      // Same kind of version (e.g. two remixes): different remixers must not match each other.
+      if (versions && titleSim < VERSIONED_TITLE_SIM) continue;
       const score = titleSim * 0.65 + artistSim * 0.35;
       if (score > best.confidence) best = { status: 'missing', confidence: score, plexKey: e.plex.key };
     }

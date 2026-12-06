@@ -87,4 +87,16 @@ describe('summarize', () => {
     expect(text).toContain('Top problems: spotdl NoneType (71); b (3); a (1)');
     expect(text).toContain('Run cut short: downloader failed 5 jobs in a row');
   });
+
+  it('puts "not attempted" on the Downloads line, not whichever line came last', async () => {
+    const { summarize } = await import('../src/daemon.js');
+    const text = summarize(
+      {
+        sync: { tracks: 1, collections: 1, mode: 'full', matched: 1, review: 0, missing: 2 } as never,
+        downloads: { dryRun: false, candidates: 0, completed: 0, failed: 0, deferred: 0, stopped: 3, reasons: {} },
+      },
+      {},
+    );
+    expect(text).not.toContain('missing, 3 not attempted');
+  });
 });

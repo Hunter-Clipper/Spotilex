@@ -159,8 +159,11 @@ export class Store {
 
       // Drop collections that no longer exist upstream (but never ones that merely failed to fetch).
       const keep = new Set([...snap.collections.map((c) => c.id), ...snap.failedCollectionIds]);
+      const keepPrefixes = snap.failedCollectionPrefixes ?? [];
+      const delColl = this.db.prepare('DELETE FROM collections WHERE id = ?');
       for (const row of this.db.prepare('SELECT id FROM collections').all() as { id: string }[]) {
-        if (!keep.has(row.id)) this.db.prepare('DELETE FROM collections WHERE id = ?').run(row.id);
+        if (keepPrefixes.some((p) => row.id.startsWith(p))) continue;
+        if (!keep.has(row.id)) delColl.run(row.id);
       }
       return { tracks: snap.tracks.size, collections: snap.collections.length };
     });

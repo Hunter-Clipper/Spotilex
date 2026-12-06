@@ -3,7 +3,7 @@ import { dirname, join, relative, posix, resolve, sep } from 'node:path';
 import type { Config } from './config.js';
 import { requireSettings } from './config.js';
 import type { FullTrack, Store } from './db.js';
-import { DownloaderClient, DownloaderError, type DownloaderLike } from './downloader.js';
+import { DownloaderClient, DownloaderError, type AudioProvider, type DownloaderLike } from './downloader.js';
 import { destinationFor, extensionOf, moveInto } from './importer.js';
 import type { Logger } from './logger.js';
 import { PlexIndex } from './matcher.js';
@@ -70,6 +70,12 @@ const NOT_FOUND = /LookupError: No results found|returned no usable results|Song
  * picks the same one every time, but a run of them can also mean yt-dlp itself is broken or YouTube is blocking us.
  */
 const YTDLP_FAILED = /AudioProviderError: YT-DLP download error/i;
+/**
+ * Where to search for a track's audio. YouTube Music gives the best-tagged audio, so it goes first; once an attempt has
+ * failed, plain YouTube is tried because it has far more uploads. Keyed on the attempt count, which only rises when a
+ * download attempt really failed (Plex slowness and downloader outages do not count).
+ */
+export const providerFor = (attempts: number): AudioProvider => (attempts > 0 ? 'youtube' : 'youtube-music');
 export const isTrackSpecific = (message: string): boolean => NOT_FOUND.test(message);
 
 /**
@@ -280,21 +286,20 @@ export class Pipeline {
   }
 
   private async submit(t: FullTrack): Promise<FullTrack> {
-    await this.limiter.take(this.signal);
+    if (!(await this.limiter.take(this.signal))) return t; // shutting down: do not start a new job
     for (let i = 0; ; i++) {
       try {
-        // First try YouTube Music (best tagged audio); after a failure, search plain YouTube, which has far more uploads.
-        const provider = (this.store.getTrack(t.id) ?? t).attempts > 0 ? 'youtube' : 'youtube-music';
+        const provider = providerFor((this.store.getTrack(t.id) ?? t).attempts);
         const job = await this.downloader.createJob(t.id, this.o.format, this.o.bitrate, provider);
         this.store.patch(t.id, { status: 'downloading', jobId: job.job_id, lastError: null });
-        this.log.info('Download started', { track: this.label(t), id: t.id, job: job.job_id });
+        this.log.info('Download started', { track: this.label(t), id: t.id, job: job.job_id, provider });
         return this.fresh(t.id);
       } catch (err) {
         if (err instanceof DownloaderError && err.kind === 'auth') throw new Fatal(err.message);
         if (err instanceof DownloaderError && err.kind === 'busy' && i < 4 && !this.signal?.aborted) {
           this.log.warn('Downloader busy, backing off', { attempt: i + 1 });
           await sleep(this.o.busyBackoffMs * (i + 1), this.signal);
-          await this.limiter.take(this.signal);
+          if (!(await this.limiter.take(this.signal))) return t;
           continue;
         }
         throw err;
@@ -369,7 +374,10 @@ export class Pipeline {
     }
     const tries = t.verifyTries + 1;
     this.store.patch(t.id, { verifyTries: tries });
-    await this.plex.scan(dirname(t.finalPath));
+    // A Plex outage says nothing about the imported file, so retry later instead of parking the track.
+    await this.plex.scan(dirname(t.finalPath)).catch((err: unknown) => {
+      throw new Transient(`Plex scan failed: ${err instanceof Error ? err.message : String(err)}`);
+    });
     const deadline = Date.now() + this.o.plexWaitMs;
     const matchOpts = { minConfidence: this.o.minConfidence, strictAlbum: false };
     // Library-relative path of the file we imported, e.g. "Artist/Album/03 - Title.mp3".
@@ -383,7 +391,7 @@ export class Pipeline {
     let recent: PlexTrack[] = [];
     let byTitle: PlexTrack[] = [];
     let byArtist: PlexTrack[] = [];
-    for (;;) {
+    for (let poll = 0; ; poll++) {
       // 1. Exact: does Plex list a track whose file is the one we just imported?
       recent = await this.plex.recentTracks().catch((err: unknown) => {
         this.log.debug('Plex recent-tracks lookup failed', { error: err });
@@ -392,7 +400,17 @@ export class Pipeline {
       const hit = byPath(recent);
       if (hit) return done(hit.key);
 
-      byTitle = await this.plex.search(t.title);
+      // The recently-added list is the cheap, usual hit. The title and artist searches are heavier (the artist one can
+      // pull a whole discography), so they only run on every third poll.
+      if (poll % 3 !== 0) {
+        if (Date.now() > deadline || this.signal?.aborted) break;
+        await sleep(this.o.plexPollMs, this.signal);
+        continue;
+      }
+      byTitle = await this.plex.search(t.title).catch((err: unknown) => {
+        this.log.debug('Plex title search failed', { error: err });
+        return [] as PlexTrack[];
+      });
       const titleHit = byPath(byTitle);
       if (titleHit) return done(titleHit.key);
       byArtist = await this.plex.tracksByArtist(t.artists[0] ?? '').catch((err: unknown) => {
@@ -459,7 +477,7 @@ export async function runDownloads(cfg: Config, store: Store, log: Logger, signa
     log.info('Auto-download is off (AUTO_DOWNLOAD=false); skipping downloads');
     return emptySummary();
   }
-  store.reviveFailed();
+  if (!cfg.DRY_RUN) store.reviveFailed(); // a dry run must not change any track's state
   const resumable = store.resumable();
   const eligible = store.eligibleMissing(cfg.MAX_DOWNLOADS_PER_RUN);
 

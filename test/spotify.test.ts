@@ -76,6 +76,29 @@ describe('followed artists', () => {
     expect(snap.collections.map((c) => c.kind)).toEqual(['liked']);
   });
 
+  it('keeps different songs that share a title, and collapses re-releases of one song', async () => {
+    const long = (id: string, name: string, ms: number) => ({ ...tr(id, name), duration_ms: ms });
+    routes({
+      ...artistRoutes,
+      '/v1/artists/ar1/albums': { items: [
+        { id: 'a1', name: 'One', album_type: 'album' },
+        { id: 'a2', name: 'Two', album_type: 'album' },
+        { id: 'a3', name: 'One (Remastered)', album_type: 'album' },
+      ], next: null },
+      '/v1/albums/a1': album('a1', 'One', [long('i1', 'Intro', 30_000), long('s1', 'Song', 200_000)]),
+      '/v1/albums/a2': album('a2', 'Two', [long('i2', 'Intro', 95_000)]),
+      '/v1/albums/a3': album('a3', 'One (Remastered)', [long('i3', 'Intro', 31_000), long('s3', 'Song', 201_500)]),
+    });
+    const snap = await new SpotifyClient(cfg('true'), log).fetchLibrary();
+    expect([...snap.collections.find((x) => x.id === 'artist:ar1')!.trackIds].sort()).toEqual(['i1', 'i2', 's1']);
+  });
+
+  it('keeps stored discographies when the followed-artist list cannot be fetched', async () => {
+    routes({ ...artistRoutes, '/v1/me/following': new Response('boom', { status: 500 }) });
+    const snap = await new SpotifyClient(cfg('true'), log).fetchLibrary();
+    expect(snap.failedCollectionPrefixes).toEqual(['artist:']);
+  });
+
   it('skips songs the library already has', async () => {
     routes({ ...artistRoutes, '/v1/me/tracks': { items: [{ track: tr('liked1', 'Hit') }], next: null } });
     const snap = await new SpotifyClient(cfg('true'), log).fetchLibrary();

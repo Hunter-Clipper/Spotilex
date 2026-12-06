@@ -76,3 +76,14 @@ describe('re-checking parked tracks', () => {
     expect([t.status, t.plexKey, t.lastError]).toEqual(['matched', 'k', null]);
   });
 });
+
+describe('saveSnapshot with an unreadable listing', () => {
+  it('keeps every stored collection under a failed prefix, and drops others that vanished', () => {
+    store.saveSnapshot({ ...snap(['1'], 'artist:x'), collections: [
+      { id: 'artist:x', name: 'X', kind: 'artist', trackIds: ['1'] },
+      { id: 'playlist:p', name: 'P', kind: 'playlist-own', trackIds: ['1'] },
+    ] });
+    store.saveSnapshot({ ...snap(['1'], 'liked'), failedCollectionPrefixes: ['artist:'] });
+    expect(store.collectionCount()).toBe(2); // artist:x kept, liked added, playlist:p dropped
+  });
+});

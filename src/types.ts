@@ -23,6 +23,8 @@ export interface LibrarySnapshot {
   collections: CollectionRec[];
   /** Collections that failed to fetch this run: keep their stored rows untouched. */
   failedCollectionIds: string[];
+  /** Id prefixes (e.g. "artist:") whose whole listing failed to fetch: keep every stored collection with that prefix. */
+  failedCollectionPrefixes?: string[];
 }
 
 export interface PlexTrack {

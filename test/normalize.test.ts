@@ -17,6 +17,12 @@ describe('normalizeTitle', () => {
     expect(normalizeTitle(input)).toBe(expected);
   });
 
+  it('keeps a bracket that names a different recording even when it also contains "with"', () => {
+    expect(normalizeTitle('Song (Live with Orchestra)')).toBe('song live with orchestra');
+    expect(versionTags(normalizeTitle('Song (Live with Orchestra)'))).toBe('live');
+    expect(normalizeTitle('Song (with Someone)')).toBe('song');
+  });
+
   it('keeps versions that are different songs', () => {
     expect(normalizeTitle('Song (Live)')).toBe('song live');
     expect(normalizeTitle('Song (Acoustic)')).toBe('song acoustic');

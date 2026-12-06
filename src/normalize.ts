@@ -15,7 +15,8 @@ const DASH_NOISE = [
  */
 export function normalizeTitle(input: string): string {
   let s = input.normalize('NFKD').replace(/\p{M}/gu, '');
-  s = s.replace(BRACKET_NOISE, ' ');
+  // A bracket that also names a different recording, e.g. "(Live with Orchestra)", is not noise.
+  s = s.replace(BRACKET_NOISE, (m) => (m.toLowerCase().match(VERSION_WORDS) ? m : ' '));
   for (const re of DASH_NOISE) s = s.replace(re, '');
   return squash(s);
 }
@@ -35,7 +36,21 @@ function squash(s: string): string {
     .replace(/\s+/g, ' ');
 }
 
+const BIGRAM_CACHE_MAX = 50_000;
+const bigramCache = new Map<string, Map<string, number>>();
+
+/** Bigram counts of a normalized string. Memoized: the same Plex titles and artists are compared against thousands of tracks. */
 function bigrams(s: string): Map<string, number> {
+  let m = bigramCache.get(s);
+  if (!m) {
+    m = computeBigrams(s);
+    if (bigramCache.size >= BIGRAM_CACHE_MAX) bigramCache.clear();
+    bigramCache.set(s, m);
+  }
+  return m;
+}
+
+function computeBigrams(s: string): Map<string, number> {
   const t = s.replace(/ /g, '');
   const m = new Map<string, number>();
   if (t.length < 2) {

@@ -40,3 +40,13 @@ describe('playlistMode', () => {
     expect(playlistMode(loadConfig({ ...base, PLEX_SYNC_PLAYLISTS: 'true' }))).toBe('preview');
   });
 });
+
+describe('SYNC_INTERVAL', () => {
+  it('rejects a zero interval that would hammer every service in a tight loop', () => {
+    expect(() => loadConfig({ ...base, SYNC_INTERVAL: '0m' })).toThrow(/positive number/);
+    expect(loadConfig({ ...base, SYNC_INTERVAL: '30m' }).SYNC_INTERVAL).toBe('30m');
+  });
+  it('warns about a mistyped NOT_FOUND_ setting', () => {
+    expect(configWarnings({ NOT_FOUND_MAX_ATTEMPT: '1' })[0]).toContain('NOT_FOUND_MAX_ATTEMPTS');
+  });
+});

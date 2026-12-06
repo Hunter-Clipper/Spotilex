@@ -41,15 +41,16 @@ export class RateLimiter {
 
   constructor(private perMinute: number, private windowMs = 60_000, private now: () => number = Date.now) {}
 
-  async take(signal?: AbortSignal): Promise<void> {
+  /** Resolves true once a slot is taken, or false (without taking one) if the signal aborts first. */
+  async take(signal?: AbortSignal): Promise<boolean> {
     for (;;) {
       const t = this.now();
       this.stamps = this.stamps.filter((s) => t - s < this.windowMs);
       if (this.stamps.length < this.perMinute) {
         this.stamps.push(t);
-        return;
+        return true;
       }
-      if (signal?.aborted) return;
+      if (signal?.aborted) return false;
       await sleep(this.stamps[0]! + this.windowMs - t + 5, signal);
     }
   }

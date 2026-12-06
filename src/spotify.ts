@@ -1,6 +1,7 @@
 import type { Config } from './config.js';
 import { registerSecret, type Logger } from './logger.js';
 import { normalizeArtist, normalizeTitle } from './normalize.js';
+import { sleep } from './util.js';
 import type { CollectionRec, LibrarySnapshot, TrackRec } from './types.js';
 
 const API = 'https://api.spotify.com/v1';
@@ -19,8 +20,6 @@ interface SpTrack {
   external_ids?: { isrc?: string };
 }
 interface Page<T> { items: T[]; next: string | null }
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export function parseSpotifyUrl(url: string): { type: 'playlist' | 'album'; id: string } | null {
   const m = url.match(/(?:open\.spotify\.com\/(?:intl-[a-z]+\/)?|spotify:)(playlist|album)[/:]([A-Za-z0-9]{22})/);
@@ -62,21 +61,22 @@ export class SpotifyClient {
     return json.access_token;
   }
 
-  private async request<T>(pathOrUrl: string, attempt = 0): Promise<T> {
+  private async request<T>(pathOrUrl: string, tries = { rate: 0, auth: 0 }): Promise<T> {
     const url = pathOrUrl.startsWith('http') ? pathOrUrl : API + pathOrUrl;
     const res = await fetch(url, {
       headers: { Authorization: `Bearer ${await this.token()}` },
       signal: AbortSignal.timeout(30_000),
     });
-    if (res.status === 429 && attempt < 5) {
-      const wait = Number(res.headers.get('retry-after') ?? '2');
+    if (res.status === 429 && tries.rate < 5) {
+      const given = Number(res.headers.get('retry-after') ?? '2');
+      const wait = Number.isFinite(given) ? given : 2; // Retry-After may also be an HTTP date
       this.log.warn('Spotify rate limited, waiting', { seconds: wait });
       await sleep((wait + 1) * 1000);
-      return this.request<T>(pathOrUrl, attempt + 1);
+      return this.request<T>(pathOrUrl, { ...tries, rate: tries.rate + 1 });
     }
-    if (res.status === 401 && attempt < 1) {
+    if (res.status === 401 && tries.auth < 1) {
       this.cached = undefined;
-      return this.request<T>(pathOrUrl, attempt + 1);
+      return this.request<T>(pathOrUrl, { ...tries, auth: tries.auth + 1 });
     }
     if (!res.ok) {
       const detail = (await res.text()).slice(0, 200);
@@ -131,17 +131,19 @@ export class SpotifyClient {
     }
   }
 
-  private async albumTracks(id: string): Promise<{ name: string; tracks: TrackRec[] }> {
-    const album = await this.request<{ name: string; tracks: Page<SpTrack> }>(`/albums/${id}`);
+  /** Tracks of an album. `known` is an album object the API already returned (e.g. from /me/albums), which saves a request. */
+  private async albumTracks(
+    id: string,
+    known?: { name: string; tracks?: Page<SpTrack> },
+  ): Promise<{ name: string; tracks: TrackRec[] }> {
+    const album = known?.tracks ? { name: known.name, tracks: known.tracks } : await this.request<{ name: string; tracks: Page<SpTrack> }>(`/albums/${id}`);
     const tracks: TrackRec[] = [];
-    const add = (items: SpTrack[]) => {
-      for (const it of items) {
-        const t = this.toTrack(it, album.name);
-        if (t) tracks.push(t);
-      }
+    const add = (t: SpTrack) => {
+      const rec = this.toTrack(t, album.name);
+      if (rec) tracks.push(rec);
     };
-    add(album.tracks.items);
-    if (album.tracks.next) for await (const it of this.pages<SpTrack>(album.tracks.next)) add([it]);
+    album.tracks.items.forEach(add);
+    if (album.tracks.next) for await (const it of this.pages<SpTrack>(album.tracks.next)) add(it);
     return { name: album.name, tracks };
   }
 
@@ -209,9 +211,9 @@ export class SpotifyClient {
       }
       addCollection('liked', 'Liked Songs', 'liked', tracks);
     });
-    for await (const it of this.pages<{ album: { id: string; name: string } }>('/me/albums?limit=50')) {
+    for await (const it of this.pages<{ album: { id: string; name: string; tracks?: Page<SpTrack> } }>('/me/albums?limit=50')) {
       await attempt(`album:${it.album.id}`, it.album.name, async () => {
-        const a = await this.albumTracks(it.album.id);
+        const a = await this.albumTracks(it.album.id, it.album);
         addCollection(`album:${it.album.id}`, a.name, 'album', a.tracks);
       });
     }
@@ -239,8 +241,19 @@ export class SpotifyClient {
     addCollection: (id: string, name: string, kind: CollectionRec['kind'], tracks: TrackRec[]) => void,
     attempt: (id: string, label: string, fn: () => Promise<void>) => Promise<void>,
   ): Promise<void> {
+    // Same title and artist AND about the same length: separate songs that share a name ("Intro", "Interlude")
+    // stay apart, while a deluxe or remastered edition of one song (a second or two off) collapses.
+    const SAME_LENGTH_MS = 4000;
+    type Seen = Map<string, number[]>;
     const songKey = (t: TrackRec) => `${normalizeTitle(t.title)}|${normalizeArtist(t.artists[0] ?? '')}`;
-    const seen = new Set([...snap.tracks.values()].map(songKey));
+    const has = (m: Seen, key: string, ms: number) => (m.get(key) ?? []).some((d) => Math.abs(d - ms) <= SAME_LENGTH_MS);
+    const add = (m: Seen, key: string, ms: number) => {
+      const list = m.get(key);
+      if (list) list.push(ms);
+      else m.set(key, [ms]);
+    };
+    const known: Seen = new Map();
+    for (const t of snap.tracks.values()) add(known, songKey(t), t.durationMs);
     let artists: { id: string; name: string }[] = [];
     try {
       for await (const a of this.followedArtists()) artists.push(a);
@@ -250,6 +263,8 @@ export class SpotifyClient {
         : undefined;
       this.log.warn('Skipping followed artists (fetch failed)', { error: err, hint });
       artists = [];
+      // The list is unknown, not empty: do not let the save step delete the stored discographies.
+      (snap.failedCollectionPrefixes ??= []).push('artist:');
     }
     this.log.info('Followed artists', { count: artists.length });
     for (const artist of artists) {
@@ -260,16 +275,20 @@ export class SpotifyClient {
         )) albums.push(al);
         // Full albums before singles, so a song lives on its album rather than its single.
         albums.sort((a, b) => Number(b.album_type === 'album') - Number(a.album_type === 'album'));
-        const tracks: TrackRec[] = [];
+        const tracks: { t: TrackRec; key: string }[] = [];
+        // Only merged into `known` once the whole artist succeeded, so a failure part-way does not hide songs
+        // from later artists that never got saved.
+        const claimed: Seen = new Map();
         for (const al of albums) {
           for (const t of (await this.albumTracks(al.id)).tracks) {
             const key = songKey(t);
-            if (seen.has(key)) continue;
-            seen.add(key);
-            tracks.push(t);
+            if (has(known, key, t.durationMs) || has(claimed, key, t.durationMs)) continue;
+            add(claimed, key, t.durationMs);
+            tracks.push({ t, key });
           }
         }
-        addCollection(`artist:${artist.id}`, `${artist.name} (discography)`, 'artist', tracks);
+        for (const { t, key } of tracks) add(known, key, t.durationMs);
+        addCollection(`artist:${artist.id}`, `${artist.name} (discography)`, 'artist', tracks.map((x) => x.t));
       });
     }
   }

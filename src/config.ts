@@ -46,7 +46,7 @@ const schema = z.object({
   DURATION_TOLERANCE_SEC: z.coerce.number().min(0).default(12),
   SYNC_INTERVAL: z
     .string()
-    .regex(/^\d+[smhd]$/, 'use a number plus s/m/h/d, e.g. 6h')
+    .regex(/^[1-9]\d*[smhd]$/, 'use a positive number plus s/m/h/d, e.g. 6h')
     .default('6h'),
   NOTIFY_URL: z.string().url().optional(),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
@@ -72,7 +72,7 @@ function parse(env: NodeJS.ProcessEnv) {
 
 const KNOWN_SETTINGS = Object.keys(schema.shape);
 /** Prefixes that mark an env var as one of ours, so unrelated variables (PATH, HOME...) are not flagged. */
-const OUR_PREFIX = /^(SPOTIFY|PLEX|DOWNLOADER|DOWNLOAD|MATCH|RETRY|SYNC|NOTIFY|MAX|DRY|AUTO|DURATION|MUSIC|STAGING|CONFIG|LOG)_/;
+const OUR_PREFIX = /^(SPOTIFY|PLEX|DOWNLOADER|DOWNLOAD|MATCH|RETRY|NOT_FOUND|SYNC|NOTIFY|MAX|DRY|AUTO|DURATION|MUSIC|STAGING|CONFIG|LOG)_/;
 
 /** Human-readable problems with the environment that would otherwise fail silently. */
 export function configWarnings(env: NodeJS.ProcessEnv = process.env): string[] {

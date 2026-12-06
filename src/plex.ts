@@ -225,17 +225,33 @@ export class PlexClient implements PlexPlaylistApi {
   }
 
   async listTracks(library: PlexDirectory): Promise<PlexTrack[]> {
-    const out: PlexTrack[] = [];
     const size = 1000;
-    for (let start = 0; ; start += size) {
-      const data = await this.get<{ MediaContainer: { totalSize?: number; Metadata?: PlexMeta[] } }>(
-        `library/sections/${library.key}/all`,
-        { type: '10', 'X-Plex-Container-Start': String(start), 'X-Plex-Container-Size': String(size) },
-      );
-      const items = data.MediaContainer.Metadata ?? [];
-      for (const m of items) out.push(toPlexTrack(m));
-      if (items.length < size) break;
+    type Page = { MediaContainer: { totalSize?: number; Metadata?: PlexMeta[] } };
+    const page = (start: number) =>
+      this.get<Page>(`library/sections/${library.key}/all`, {
+        type: '10', 'X-Plex-Container-Start': String(start), 'X-Plex-Container-Size': String(size),
+      });
+    const first = await page(0);
+    const pages: PlexMeta[][] = [first.MediaContainer.Metadata ?? []];
+    const total = first.MediaContainer.totalSize;
+    if (pages[0]!.length >= size) {
+      if (total !== undefined) {
+        // The size is known, so the remaining pages can be fetched a few at a time (results stay in order).
+        const starts: number[] = [];
+        for (let s = size; s < total; s += size) starts.push(s);
+        for (let i = 0; i < starts.length; i += 4) {
+          const batch = await Promise.all(starts.slice(i, i + 4).map(page));
+          for (const p of batch) pages.push(p.MediaContainer.Metadata ?? []);
+        }
+      } else {
+        for (let start = size; ; start += size) {
+          const items = (await page(start)).MediaContainer.Metadata ?? [];
+          pages.push(items);
+          if (items.length < size) break;
+        }
+      }
     }
+    const out = pages.flat().map(toPlexTrack);
     this.log.info('Loaded Plex tracks', { library: library.title, count: out.length });
     return out;
   }

@@ -17,9 +17,9 @@ export function summarize(r: CycleResult, counts: Record<string, number>): strin
     `Spotify: ${r.sync.tracks} tracks in ${r.sync.collections} collections (${r.sync.mode} mode)`,
     `Plex: ${r.sync.matched} matched, ${r.sync.review} to review, ${r.sync.missing} missing`,
   ];
-  if (d.dryRun) lines.push(`Downloads (dry run): ${d.candidates} would be processed`);
-  else if (d.candidates > 0) lines.push(`Downloads: ${d.completed} complete, ${d.failed} failed, ${d.deferred} deferred`);
-  if (d.stopped > 0) lines[lines.length - 1] += `, ${d.stopped} not attempted`;
+  const notRun = d.stopped > 0 ? `, ${d.stopped} not attempted` : '';
+  if (d.dryRun) lines.push(`Downloads (dry run): ${d.candidates} would be processed${notRun}`);
+  else if (d.candidates > 0) lines.push(`Downloads: ${d.completed} complete, ${d.failed} failed, ${d.deferred} deferred${notRun}`);
   if (d.candidates > 0 && !d.dryRun && d.completed === 0) lines.push('Nothing completed this run.');
   const top = Object.entries(d.reasons).sort((a, b) => b[1] - a[1]).slice(0, 3);
   if (top.length > 0) lines.push(`Top problems: ${top.map(([r, n]) => `${r} (${n})`).join('; ')}`);

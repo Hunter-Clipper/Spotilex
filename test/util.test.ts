@@ -51,6 +51,16 @@ describe('RateLimiter', () => {
   });
 });
 
+describe('RateLimiter abort', () => {
+  it('reports false and takes no slot when aborted while waiting', async () => {
+    const rl = new RateLimiter(1, 10_000);
+    expect(await rl.take()).toBe(true);
+    const ctl = new AbortController();
+    setTimeout(() => ctl.abort(), 10);
+    expect(await rl.take(ctl.signal)).toBe(false);
+  });
+});
+
 describe('sleep', () => {
   it('resolves early on abort', async () => {
     const ac = new AbortController();
