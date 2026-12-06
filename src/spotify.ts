@@ -21,6 +21,12 @@ interface SpTrack {
 }
 interface Page<T> { items: T[]; next: string | null }
 
+/** Remembers album contents between syncs so a steady-state sync only re-reads what is new. */
+export interface AlbumCache {
+  getAlbum(id: string): { name: string; tracks: TrackRec[] } | undefined;
+  putAlbum(id: string, name: string, tracks: TrackRec[]): void;
+}
+
 export function parseSpotifyUrl(url: string): { type: 'playlist' | 'album'; id: string } | null {
   const m = url.match(/(?:open\.spotify\.com\/(?:intl-[a-z]+\/)?|spotify:)(playlist|album)[/:]([A-Za-z0-9]{22})/);
   return m ? { type: m[1] as 'playlist' | 'album', id: m[2]! } : null;
@@ -30,7 +36,7 @@ export class SpotifyClient {
   private cached?: { value: string; expiresAt: number };
   readonly mode: 'full' | 'public';
 
-  constructor(private cfg: Config, private log: Logger) {
+  constructor(private cfg: Config, private log: Logger, private albumCache?: AlbumCache) {
     this.mode = cfg.SPOTIFY_REFRESH_TOKEN ? 'full' : 'public';
   }
 
@@ -136,6 +142,10 @@ export class SpotifyClient {
     id: string,
     known?: { name: string; tracks?: Page<SpTrack> },
   ): Promise<{ name: string; tracks: TrackRec[] }> {
+    if (!known?.tracks) {
+      const cached = this.albumCache?.getAlbum(id);
+      if (cached) return cached;
+    }
     const album = known?.tracks ? { name: known.name, tracks: known.tracks } : await this.request<{ name: string; tracks: Page<SpTrack> }>(`/albums/${id}`);
     const tracks: TrackRec[] = [];
     const add = (t: SpTrack) => {
@@ -144,6 +154,7 @@ export class SpotifyClient {
     };
     album.tracks.items.forEach(add);
     if (album.tracks.next) for await (const it of this.pages<SpTrack>(album.tracks.next)) add(it);
+    if (!known?.tracks) this.albumCache?.putAlbum(id, album.name, tracks);
     return { name: album.name, tracks };
   }
 

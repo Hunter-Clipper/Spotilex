@@ -17,6 +17,8 @@ export interface PlexPlaylistApi {
   playlistItems(id: string): Promise<string[]>;
   createPlaylist(title: string, keys: string[]): Promise<string>;
   replaceItems(id: string, keys: string[]): Promise<void>;
+  /** Add tracks to the end of a playlist, keeping what is already in it. */
+  appendItems(id: string, keys: string[]): Promise<void>;
   renamePlaylist(id: string, title: string): Promise<void>;
   deletePlaylist(id: string): Promise<void>;
 }
@@ -115,6 +117,10 @@ export class PlexClient implements PlexPlaylistApi {
   /** Empty the playlist and refill it in order (keeps the playlist id and any artwork). */
   async replaceItems(id: string, keys: string[]): Promise<void> {
     await this.send('DELETE', `playlists/${id}/items`);
+    await this.addItems(id, keys);
+  }
+
+  async appendItems(id: string, keys: string[]): Promise<void> {
     await this.addItems(id, keys);
   }
 

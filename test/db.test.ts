@@ -87,3 +87,47 @@ describe('saveSnapshot with an unreadable listing', () => {
     expect(store.collectionCount()).toBe(2); // artist:x kept, liked added, playlist:p dropped
   });
 });
+
+describe('unchanged syncs', () => {
+  const stamp = (id: string) => (store as unknown as { db: import('node:sqlite').DatabaseSync }).db
+    .prepare('SELECT updated_at FROM tracks WHERE id = ?').get(id) as { updated_at: string };
+
+  it('does not rewrite tracks or links that did not change, but does notice real changes', () => {
+    store.saveSnapshot(snap(['1', '2']));
+    const db = (store as unknown as { db: import('node:sqlite').DatabaseSync }).db;
+    db.prepare("UPDATE tracks SET updated_at='2000-01-01 00:00:00'").run();
+    store.saveSnapshot(snap(['1', '2']));
+    expect(stamp('1').updated_at).toBe('2000-01-01 00:00:00');
+    const changed = snap(['1', '2']);
+    changed.tracks.set('1', { ...track('1'), title: 'Renamed' });
+    store.saveSnapshot(changed);
+    expect(stamp('1').updated_at).not.toBe('2000-01-01 00:00:00');
+    expect(stamp('2').updated_at).toBe('2000-01-01 00:00:00');
+    // reordered collection is stored in the new order
+    store.saveSnapshot(snap(['2', '1']));
+    expect(store.plexKeysFor('c1')).toEqual([]);
+    const order = db.prepare('SELECT track_id FROM collection_tracks ORDER BY position').all() as { track_id: string }[];
+    expect(order.map((r) => r.track_id)).toEqual(['2', '1']);
+  });
+
+  it('applyMatches leaves a row alone when status, confidence and key are unchanged', () => {
+    store.saveSnapshot(snap(['1']));
+    store.applyMatches([{ id: '1', status: 'matched', confidence: 0.9, plexKey: 'k' }]);
+    const db = (store as unknown as { db: import('node:sqlite').DatabaseSync }).db;
+    db.prepare("UPDATE tracks SET updated_at='2000-01-01 00:00:00'").run();
+    store.applyMatches([{ id: '1', status: 'matched', confidence: 0.9, plexKey: 'k' }]);
+    expect(stamp('1').updated_at).toBe('2000-01-01 00:00:00');
+    store.applyMatches([{ id: '1', status: 'matched', confidence: 0.95, plexKey: 'k' }]);
+    expect(stamp('1').updated_at).not.toBe('2000-01-01 00:00:00');
+  });
+});
+
+describe('album cache', () => {
+  it('round-trips an album and expires old entries', () => {
+    store.putAlbum('al1', 'Record', [track('1')]);
+    expect(store.getAlbum('al1')).toEqual({ name: 'Record', tracks: [track('1')] });
+    (store as unknown as { db: import('node:sqlite').DatabaseSync }).db
+      .prepare("UPDATE album_cache SET fetched_at = datetime('now','-31 days')").run();
+    expect(store.getAlbum('al1')).toBeUndefined();
+  });
+});

@@ -32,6 +32,10 @@ class FakePlex implements PlexPlaylistApi {
     this.lists.get(id)!.items = [...keys];
     this.calls.push(`replace:${id}`);
   }
+  async appendItems(id: string, keys: string[]) {
+    this.lists.get(id)!.items.push(...keys);
+    this.calls.push(`append:${id}`);
+  }
   async renamePlaylist(id: string, title: string) {
     this.lists.get(id)!.title = title;
     this.calls.push(`rename:${id}`);
@@ -176,5 +180,26 @@ describe('syncPlexPlaylists', () => {
     load([coll('p1', '  ', 'playlist-own', ['a'])], ['a']);
     await syncPlexPlaylists(store, plex, log, opts);
     expect([...plex.lists.values()][0]!.title).toBe('Untitled Spotify playlist');
+  });
+});
+
+describe('syncPlexPlaylists updates', () => {
+  it('appends only the new tracks when the playlist just grew at the end', async () => {
+    load([coll('p1', 'EDM', 'playlist-own', ['a', 'b'])], ['a', 'b', 'c']);
+    await syncPlexPlaylists(store, plex, log, opts);
+    load([coll('p1', 'EDM', 'playlist-own', ['a', 'b', 'c'])], ['a', 'b', 'c']);
+    plex.calls = [];
+    await syncPlexPlaylists(store, plex, log, opts);
+    expect(plex.calls).toEqual(['append:100']);
+    expect(plex.lists.get('100')!.items).toEqual(['ka', 'kb', 'kc']);
+  });
+
+  it('rewrites the playlist when tracks were removed or reordered', async () => {
+    load([coll('p1', 'EDM', 'playlist-own', ['a', 'b', 'c'])], ['a', 'b', 'c']);
+    await syncPlexPlaylists(store, plex, log, opts);
+    load([coll('p1', 'EDM', 'playlist-own', ['b', 'a', 'c'])], ['a', 'b', 'c']);
+    plex.calls = [];
+    await syncPlexPlaylists(store, plex, log, opts);
+    expect(plex.calls).toEqual(['replace:100']);
   });
 });

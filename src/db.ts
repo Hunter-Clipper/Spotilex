@@ -45,6 +45,12 @@ const MIGRATIONS: string[] = [
      title TEXT NOT NULL,
      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
    );`,
+  `CREATE TABLE album_cache (
+     album_id TEXT PRIMARY KEY,
+     name TEXT NOT NULL,
+     tracks TEXT NOT NULL,            -- JSON array of TrackRec
+     fetched_at TEXT NOT NULL DEFAULT (datetime('now'))
+   );`,
 ];
 
 /**
@@ -137,7 +143,11 @@ export class Store {
          VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET title=excluded.title, artists=excluded.artists, album=excluded.album,
            duration_ms=excluded.duration_ms, isrc=COALESCE(excluded.isrc, tracks.isrc),
-           track_no=COALESCE(excluded.track_no, tracks.track_no), updated_at=datetime('now')`,
+           track_no=COALESCE(excluded.track_no, tracks.track_no), updated_at=datetime('now')
+         WHERE tracks.title IS NOT excluded.title OR tracks.artists IS NOT excluded.artists
+           OR tracks.album IS NOT excluded.album OR tracks.duration_ms IS NOT excluded.duration_ms
+           OR (excluded.isrc IS NOT NULL AND tracks.isrc IS NOT excluded.isrc)
+           OR (excluded.track_no IS NOT NULL AND tracks.track_no IS NOT excluded.track_no)`,
       );
       for (const t of snap.tracks.values()) {
         upTrack.run(t.id, t.title, JSON.stringify(t.artists), t.album, t.durationMs, t.isrc, t.trackNo);
@@ -145,14 +155,19 @@ export class Store {
 
       const upColl = this.db.prepare(
         `INSERT INTO collections (id, name, kind) VALUES (?, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET name=excluded.name, kind=excluded.kind, updated_at=datetime('now')`,
+         ON CONFLICT(id) DO UPDATE SET name=excluded.name, kind=excluded.kind, updated_at=datetime('now')
+         WHERE collections.name IS NOT excluded.name OR collections.kind IS NOT excluded.kind`,
       );
+      const storedLinks = this.db.prepare('SELECT track_id FROM collection_tracks WHERE collection_id = ? ORDER BY position');
       const delLinks = this.db.prepare('DELETE FROM collection_tracks WHERE collection_id = ?');
       const addLink = this.db.prepare(
         'INSERT OR IGNORE INTO collection_tracks (collection_id, track_id, position) VALUES (?, ?, ?)',
       );
       for (const c of snap.collections) {
         upColl.run(c.id, c.name, c.kind);
+        // Most syncs change nothing: leave an identical, identically-ordered track list alone.
+        const stored = (storedLinks.all(c.id) as { track_id: string }[]).map((r) => r.track_id);
+        if (stored.length === c.trackIds.length && stored.every((tid, i) => tid === c.trackIds[i])) continue;
         delLinks.run(c.id);
         c.trackIds.forEach((tid, i) => addLink.run(c.id, tid, i));
       }
@@ -167,6 +182,24 @@ export class Store {
       }
       return { tracks: snap.tracks.size, collections: snap.collections.length };
     });
+  }
+
+  /** A cached album's tracks, if it was read recently. Albums rarely change once released. */
+  getAlbum(id: string): { name: string; tracks: TrackRec[] } | undefined {
+    const r = this.db
+      .prepare(`SELECT name, tracks FROM album_cache WHERE album_id = ? AND fetched_at > datetime('now', '-30 days')`)
+      .get(id) as { name: string; tracks: string } | undefined;
+    return r ? { name: r.name, tracks: JSON.parse(r.tracks) as TrackRec[] } : undefined;
+  }
+
+  putAlbum(id: string, name: string, tracks: TrackRec[]): void {
+    this.db
+      .prepare(
+        `INSERT INTO album_cache (album_id, name, tracks) VALUES (?, ?, ?)
+         ON CONFLICT(album_id) DO UPDATE SET name=excluded.name, tracks=excluded.tracks, fetched_at=datetime('now')`,
+      )
+      .run(id, name, JSON.stringify(tracks));
+    this.db.prepare(`DELETE FROM album_cache WHERE fetched_at < datetime('now', '-90 days')`).run();
   }
 
   /** Tracks still in a state where a Plex check applies. Tracks no longer in any collection are skipped. */
@@ -187,9 +220,12 @@ export class Store {
         // A parked (failed) track only changes when Plex now has it: review/missing must not un-park it.
         `UPDATE tracks SET status=?, match_confidence=?, plex_key=?, last_error=CASE WHEN ?='matched' THEN NULL ELSE last_error END,
            next_attempt_at=CASE WHEN ?='matched' THEN NULL ELSE next_attempt_at END, updated_at=datetime('now')
-         WHERE id=? AND (status<>'failed' OR ?='matched')`,
+         WHERE id=? AND (status<>'failed' OR ?='matched')
+           AND (status IS NOT ? OR match_confidence IS NOT ? OR plex_key IS NOT ?)`,
       );
-      for (const r of results) up.run(r.status, r.confidence, r.plexKey, r.status, r.status, r.id, r.status);
+      for (const r of results) {
+        up.run(r.status, r.confidence, r.plexKey, r.status, r.status, r.id, r.status, r.status, r.confidence, r.plexKey);
+      }
     });
   }
 
@@ -260,27 +296,29 @@ export class Store {
     return rows.map((r) => this.toFull(r));
   }
 
+  /**
+   * Put failed tracks back in the queue with a clean slate. A track whose file is already in the library only needs
+   * re-verifying, not re-downloading.
+   */
+  private requeue(where: string, params: SQLInputValue[], clearError: boolean): number {
+    const res = this.db
+      .prepare(
+        `UPDATE tracks SET status=CASE WHEN final_path IS NOT NULL THEN 'imported' ELSE 'missing' END,
+           attempts=0, verify_tries=0, next_attempt_at=NULL${clearError ? ', last_error=NULL' : ''},
+           updated_at=datetime('now') WHERE status='failed' AND ${where}`,
+      )
+      .run(...params);
+    return Number(res.changes);
+  }
+
   /** Failed tracks past their cooldown go back to missing with a clean slate. */
   reviveFailed(nowIso = new Date().toISOString()): number {
-    return Number(
-      this.db
-        .prepare(
-          `UPDATE tracks SET status=CASE WHEN final_path IS NOT NULL THEN 'imported' ELSE 'missing' END,
-             attempts=0, verify_tries=0, next_attempt_at=NULL, updated_at=datetime('now')
-           WHERE status='failed' AND next_attempt_at IS NOT NULL AND next_attempt_at <= ?`,
-        )
-        .run(nowIso).changes,
-    );
+    return this.requeue('next_attempt_at IS NOT NULL AND next_attempt_at <= ?', [nowIso], false);
   }
 
   /** Manual retry: put failed track(s) (one id, or all) back in the queue immediately. */
   retryFailed(id?: string): number {
-    // A track whose file is already in the library only needs re-verifying, not re-downloading.
-    const base = `UPDATE tracks SET status=CASE WHEN final_path IS NOT NULL THEN 'imported' ELSE 'missing' END,
-                  attempts=0, verify_tries=0, next_attempt_at=NULL, last_error=NULL,
-                  updated_at=datetime('now') WHERE status='failed'`;
-    const res = id ? this.db.prepare(`${base} AND id = ?`).run(id) : this.db.prepare(base).run();
-    return Number(res.changes);
+    return id ? this.requeue('id = ?', [id], true) : this.requeue('1=1', [], true);
   }
 
   /** Collections that become Plex playlists (everything except albums, which Plex already shows). */

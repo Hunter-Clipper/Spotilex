@@ -76,7 +76,13 @@ const YTDLP_FAILED = /AudioProviderError: YT-DLP download error/i;
  * download attempt really failed (Plex slowness and downloader outages do not count).
  */
 export const providerFor = (attempts: number): AudioProvider => (attempts > 0 ? 'youtube' : 'youtube-music');
-export const isTrackSpecific = (message: string): boolean => NOT_FOUND.test(message);
+export type FailureKind = 'not-found' | 'ytdlp' | 'other';
+/** Classify a downloader failure message once; everything that treats failures differently branches on this. */
+export function failureKind(message: string): FailureKind {
+  if (NOT_FOUND.test(message)) return 'not-found';
+  return YTDLP_FAILED.test(message) ? 'ytdlp' : 'other';
+}
+export const isTrackSpecific = (message: string): boolean => failureKind(message) === 'not-found';
 
 /**
  * Collapse a failure message into a stable key so identical errors can be counted together.
@@ -84,7 +90,7 @@ export const isTrackSpecific = (message: string): boolean => NOT_FOUND.test(mess
  * the last "SomethingError: ..." line, not the first characters (usually a harmless warning).
  */
 export function reasonKey(message: string): string {
-  if (NOT_FOUND.test(message)) return 'Not found on YouTube Music';
+  if (isTrackSpecific(message)) return 'Not found on YouTube Music';
   const text = message.replace(/^downloader failed: /, '').replace(/https?:\/\/\S+/g, '<url>').replace(/\s+/g, ' ').trim();
   const at = text.indexOf(' [spotdl output:');
   const head = at >= 0 ? text.slice(0, at) : text;
@@ -152,13 +158,18 @@ export class Pipeline {
     return summary;
   }
 
+  /** The track's latest stored state (the copy we hold may be stale), or our copy if it is gone. */
+  private current(t: FullTrack): FullTrack {
+    return this.store.getTrack(t.id) ?? t;
+  }
+
   private label(t: FullTrack): string {
     return `${t.artists[0] ?? '?'} - ${t.title}`;
   }
 
   /** Fields shared by every per-track log line, so a line can be traced to the DB row and downloader job. */
   private ctx(t: FullTrack): Record<string, unknown> {
-    const cur = this.store.getTrack(t.id) ?? t;
+    const cur = this.current(t);
     return { track: this.label(t), id: t.id, status: cur.status, ...(cur.jobId ? { job: cur.jobId } : {}) };
   }
 
@@ -217,10 +228,11 @@ export class Pipeline {
   /** Count a downloader job failure; true once the streak says the downloader itself is broken. */
   private noteJobFailure(reason: string): boolean {
     if (this.tripped) return true;
+    const kind = failureKind(reason);
     // A track that simply isn't on YouTube Music says nothing about the downloader's health.
-    if (isTrackSpecific(reason)) return false;
+    if (kind === 'not-found') return false;
     // Per-video yt-dlp failures are common, so they get a looser, separate limit before we call the downloader broken.
-    if (YTDLP_FAILED.test(reason)) {
+    if (kind === 'ytdlp') {
       if (++this.ytdlpFailStreak < this.o.breakerThreshold * 3) return false;
       this.jobFailStreak = this.ytdlpFailStreak;
     } else if (++this.jobFailStreak < this.o.breakerThreshold) return false;
@@ -233,7 +245,7 @@ export class Pipeline {
   private async deferBroken(t: FullTrack, reason: string): Promise<Outcome> {
     this.note(reason);
     const where = this.ctx(t);
-    const cur = this.store.getTrack(t.id) ?? t;
+    const cur = this.current(t);
     if (cur.jobId) await this.downloader.deleteJob(cur.jobId).catch(() => undefined);
     const retryAt = new Date(Date.now() + 30 * 60_000).toISOString();
     this.store.patch(t.id, { status: 'missing', jobId: null, lastError: reason, nextAttemptAt: retryAt });
@@ -244,7 +256,7 @@ export class Pipeline {
   private defer(t: FullTrack, reason: string): Outcome {
     this.note(reason);
     this.log.warn('Deferred', { ...this.ctx(t), reason });
-    const cur = this.store.getTrack(t.id) ?? t;
+    const cur = this.current(t);
     // Nothing started yet: wait before trying again. Otherwise stay where we are and resume next run.
     if (cur.status === 'missing') {
       this.store.patch(t.id, { nextAttemptAt: new Date(Date.now() + 10 * 60_000).toISOString(), lastError: reason });
@@ -257,7 +269,7 @@ export class Pipeline {
   private async fail(t: FullTrack, reason: string): Promise<Outcome> {
     this.note(reason);
     const where = this.ctx(t); // before the patch below clears the job and status
-    const cur = this.store.getTrack(t.id) ?? t;
+    const cur = this.current(t);
     if (cur.jobId) await this.downloader.deleteJob(cur.jobId).catch(() => undefined);
     if (cur.stagedPath) await rm(cur.stagedPath, { force: true });
     const attempts = cur.attempts + 1;
@@ -289,7 +301,7 @@ export class Pipeline {
     if (!(await this.limiter.take(this.signal))) return t; // shutting down: do not start a new job
     for (let i = 0; ; i++) {
       try {
-        const provider = providerFor((this.store.getTrack(t.id) ?? t).attempts);
+        const provider = providerFor(this.current(t).attempts);
         const job = await this.downloader.createJob(t.id, this.o.format, this.o.bitrate, provider);
         this.store.patch(t.id, { status: 'downloading', jobId: job.job_id, lastError: null });
         this.log.info('Download started', { track: this.label(t), id: t.id, job: job.job_id, provider });

@@ -75,7 +75,12 @@ export async function syncPlexPlaylists(
         continue;
       }
       log.info(`${tag}Updating Plex playlist`, { playlist: title, from: current.length, to: desired.length });
-      if (!opts.dryRun) await plex.replaceItems(mine.plexId, desired);
+      if (!opts.dryRun) {
+        // The usual change is new tracks at the end: add just those instead of rewriting the whole playlist.
+        const appendOnly = current.length < desired.length && current.every((k, i) => k === desired[i]);
+        if (appendOnly) await plex.appendItems(mine.plexId, desired.slice(current.length));
+        else await plex.replaceItems(mine.plexId, desired);
+      }
       sum.updated++;
     } catch (err) {
       sum.errors++;

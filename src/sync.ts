@@ -19,7 +19,7 @@ export interface SyncSummary {
 export async function runSync(cfg: Config, store: Store, log: Logger): Promise<SyncSummary> {
   requireSettings(cfg, ['PLEX_URL', 'PLEX_TOKEN']);
 
-  const spotify = new SpotifyClient(cfg, log);
+  const spotify = new SpotifyClient(cfg, log, store);
   log.info('Syncing Spotify', { mode: spotify.mode });
   const snap = await spotify.fetchLibrary();
   const saved = store.saveSnapshot(snap);

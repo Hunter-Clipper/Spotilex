@@ -99,6 +99,30 @@ describe('followed artists', () => {
     expect(snap.failedCollectionPrefixes).toEqual(['artist:']);
   });
 
+  it('reuses cached album contents on the next sync instead of asking Spotify again', async () => {
+    const calls = routes(artistRoutes);
+    const store = new Map<string, { name: string; tracks: never[] }>();
+    const cache = {
+      getAlbum: (id: string) => store.get(id),
+      putAlbum: (id: string, name: string, tracks: never[]) => void store.set(id, { name, tracks }),
+    };
+    const first = await new SpotifyClient(cfg('true'), log, cache).fetchLibrary();
+    const albumCalls = () => calls.filter((c) => c.startsWith('/v1/albums/')).length;
+    expect(albumCalls()).toBe(3);
+    const second = await new SpotifyClient(cfg('true'), log, cache).fetchLibrary();
+    expect(albumCalls()).toBe(3); // nothing new was fetched
+    expect(second.collections).toEqual(first.collections);
+  });
+
+  it('uses the track list /me/albums already returns instead of a second request', async () => {
+    const calls = routes({
+      '/v1/me/albums': { items: [{ album: album('sa1', 'Saved', [tr('t1', 'One'), tr('t2', 'Two')]) }], next: null },
+    });
+    const snap = await new SpotifyClient(cfg('false'), log).fetchLibrary();
+    expect(snap.collections.find((c) => c.id === 'album:sa1')!.trackIds).toEqual(['t1', 't2']);
+    expect(calls.filter((c) => c.startsWith('/v1/albums/'))).toHaveLength(0);
+  });
+
   it('skips songs the library already has', async () => {
     routes({ ...artistRoutes, '/v1/me/tracks': { items: [{ track: tr('liked1', 'Hit') }], next: null } });
     const snap = await new SpotifyClient(cfg('true'), log).fetchLibrary();
