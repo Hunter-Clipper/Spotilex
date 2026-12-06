@@ -3,7 +3,7 @@ import { createInterface } from 'node:readline/promises';
 import type { Config } from './config.js';
 import { registerSecret } from './logger.js';
 
-export const SCOPES = ['user-library-read', 'playlist-read-private', 'playlist-read-collaborative'];
+export const SCOPES = ['user-library-read', 'playlist-read-private', 'playlist-read-collaborative', 'user-follow-read'];
 export const DEFAULT_REDIRECT_URI = 'http://127.0.0.1:8888/callback';
 
 export function buildAuthUrl(clientId: string, redirectUri: string, state: string): string {

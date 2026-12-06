@@ -1,5 +1,6 @@
 import type { Config } from './config.js';
 import { registerSecret, type Logger } from './logger.js';
+import { normalizeArtist, normalizeTitle } from './normalize.js';
 import type { CollectionRec, LibrarySnapshot, TrackRec } from './types.js';
 
 const API = 'https://api.spotify.com/v1';
@@ -214,6 +215,62 @@ export class SpotifyClient {
         addCollection(`album:${it.album.id}`, a.name, 'album', a.tracks);
       });
     }
+    if (this.cfg.SYNC_FOLLOWED_ARTISTS) await this.addFollowedArtists(snap, addCollection, attempt);
     return snap;
+  }
+
+  /** Artists the user follows, via cursor pagination (/me/following needs the user-follow-read scope). */
+  private async *followedArtists(): AsyncGenerator<{ id: string; name: string }> {
+    let next: string | null = '/me/following?type=artist&limit=50';
+    while (next) {
+      const page: { artists: Page<{ id: string; name: string }> } = await this.request(next);
+      yield* page.artists.items;
+      next = page.artists.next;
+    }
+  }
+
+  /**
+   * One collection per followed artist holding their albums and singles. Deluxe editions, re-releases and
+   * singles repeat the same songs under different Spotify IDs, so a song is kept once per artist (and skipped
+   * when the library already has it) or it would be downloaded several times.
+   */
+  private async addFollowedArtists(
+    snap: LibrarySnapshot,
+    addCollection: (id: string, name: string, kind: CollectionRec['kind'], tracks: TrackRec[]) => void,
+    attempt: (id: string, label: string, fn: () => Promise<void>) => Promise<void>,
+  ): Promise<void> {
+    const songKey = (t: TrackRec) => `${normalizeTitle(t.title)}|${normalizeArtist(t.artists[0] ?? '')}`;
+    const seen = new Set([...snap.tracks.values()].map(songKey));
+    let artists: { id: string; name: string }[] = [];
+    try {
+      for await (const a of this.followedArtists()) artists.push(a);
+    } catch (err) {
+      const hint = String(err).includes('HTTP 403')
+        ? 'Re-run `spotilex auth` and update SPOTIFY_REFRESH_TOKEN: the token needs the user-follow-read scope'
+        : undefined;
+      this.log.warn('Skipping followed artists (fetch failed)', { error: err, hint });
+      artists = [];
+    }
+    this.log.info('Followed artists', { count: artists.length });
+    for (const artist of artists) {
+      await attempt(`artist:${artist.id}`, `${artist.name} (discography)`, async () => {
+        const albums: { id: string; name: string; album_type: string }[] = [];
+        for await (const al of this.pages<{ id: string; name: string; album_type: string }>(
+          `/artists/${artist.id}/albums?include_groups=album,single&limit=50`,
+        )) albums.push(al);
+        // Full albums before singles, so a song lives on its album rather than its single.
+        albums.sort((a, b) => Number(b.album_type === 'album') - Number(a.album_type === 'album'));
+        const tracks: TrackRec[] = [];
+        for (const al of albums) {
+          for (const t of (await this.albumTracks(al.id)).tracks) {
+            const key = songKey(t);
+            if (seen.has(key)) continue;
+            seen.add(key);
+            tracks.push(t);
+          }
+        }
+        addCollection(`artist:${artist.id}`, `${artist.name} (discography)`, 'artist', tracks);
+      });
+    }
   }
 }

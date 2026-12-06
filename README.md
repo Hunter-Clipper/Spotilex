@@ -25,6 +25,13 @@ Spotify/Plex/downloader. Expect rough edges and please report them.
 5. **Verify**: trigger a Plex scan of just that folder and confirm Plex lists the track.
    Only then is it marked complete. Failures retry with backoff, then park for review.
 
+   What gets synced from Spotify: your own playlists, playlists you follow, Liked Songs and saved
+   albums. Spotify only returns the contents of playlists you own or collaborate on, so a followed
+   playlist made by someone else is skipped with a warning (their API restriction, not ours).
+   With `SYNC_FOLLOWED_ARTISTS=true` ("Download artist discography if followed") every album and
+   single from the artists you follow is synced too, one song kept once across editions. This needs
+   a refresh token with the `user-follow-read` scope, so re-run `auth` if yours is older.
+
 6. **Playlists** (opt-in, `PLEX_SYNC_PLAYLISTS=true`): mirror each Spotify playlist and Liked
    Songs into a Plex playlist with the **same name**, containing the tracks you have, in
    Spotify's order. It fills in as downloads complete. One way only (Spotify to Plex): edits to

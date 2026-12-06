@@ -8,7 +8,7 @@ export interface TrackRec {
   trackNo: number | null;
 }
 
-export type CollectionKind = 'playlist-own' | 'playlist-followed' | 'public-playlist' | 'liked' | 'album';
+export type CollectionKind = 'playlist-own' | 'playlist-followed' | 'public-playlist' | 'liked' | 'album' | 'artist';
 
 export interface CollectionRec {
   id: string;

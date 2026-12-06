@@ -15,6 +15,8 @@ const schema = z.object({
   SPOTIFY_REFRESH_TOKEN: z.string().optional(),
   SPOTIFY_PLAYLIST_URLS: z.string().optional(),
   SPOTIFY_REDIRECT_URI: z.string().url().optional(),
+  /** Also sync (and so download) the full discography of every artist the user follows. Needs the user-follow-read scope. */
+  SYNC_FOLLOWED_ARTISTS: bool(false),
 
   // Plex
   PLEX_URL: z.string().url().optional(),
