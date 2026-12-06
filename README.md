@@ -26,8 +26,9 @@ Spotify/Plex/downloader. Expect rough edges and please report them.
    Only then is it marked complete. Failures retry with backoff, then park for review.
 
    What gets synced from Spotify: your own playlists, playlists you follow, Liked Songs and saved
-   albums. Spotify only returns the contents of playlists you own or collaborate on, so a followed
-   playlist made by someone else is skipped with a warning (their API restriction, not ours).
+   albums. Spotify may refuse to return the contents of other people's playlists to apps in its
+   Development Mode; if yours does, that playlist is skipped with a warning (look for
+   "Skipping collection" in the logs) and the rest of the sync continues.
    With `SYNC_FOLLOWED_ARTISTS=true` ("Download artist discography if followed") every album and
    single from the artists you follow is synced too, one song kept once across editions. This needs
    a refresh token with the `user-follow-read` scope, so re-run `auth` if yours is older.
