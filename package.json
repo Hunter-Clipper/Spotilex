@@ -20,7 +20,7 @@
   },
   "dependencies": {
     "commander": "15.1.0",
-    "music-metadata": "^13.0.5",
+    "music-metadata": "^13.6.1",
     "node-id3": "0.2.9",
     "zod": "4.6.7"
   },
